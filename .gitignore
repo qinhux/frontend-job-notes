@@ -1,0 +1,10 @@
+# macOS
+.DS_Store
+
+# Obsidian local workspace state
+.obsidian/workspace.json
+.obsidian/workspace-mobile.json
+
+# Obsidian generated/local-only folders
+.obsidian/cache/
+.trash/
