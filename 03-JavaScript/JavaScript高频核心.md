@@ -533,6 +533,23 @@
 
 ## 17. ES6+
 
+> ES6 的正式名称是 ECMAScript 2015，是 JavaScript 发展过程中一次重要的大版本更新。它加入了块级作用域、箭头函数、类、模块、Promise、迭代器、生成器、`Symbol`、`Map`、`Set` 等能力。此后 ECMAScript 改为按年份持续发布，因此日常所说的 ES6+ 通常泛指 ES2015 及之后的现代 JavaScript 特性。
+
+- [ ] ==[0] [P0] **ECMAScript、JavaScript 和 ES6 分别是什么？**==
+  ECMAScript 是语言标准，规定语法和核心能力；
+  JavaScript 是对 ECMAScript 标准的实现，并结合浏览器或 Node.js 提供的运行环境 API；
+  ES6 是 ECMAScript 的第 6 个主要版本，正式名称为 ECMAScript 2015。
+
+- [ ] [0] [P1] **为什么既叫 ES6，又叫 ES2015？**
+  ES6 是按版本号命名，ES2015 是按正式发布年份命名，两者指同一版标准。从这一版本开始，ECMAScript 基本改为每年发布，因此后续通常称为 ES2016、ES2017 等。
+
+- [ ] ==[0] [P0] **ES6 主要增加了哪些能力？**==
+  语法方面包括 `let`、`const`、箭头函数、解构、模板字符串、默认参数、剩余参数、展开语法和 `class`；
+  语言能力方面包括 Promise、ES Module、`Symbol`、`Map`、`Set`、迭代器和生成器等。
+
+- [ ] [0] [P1] **浏览器不支持某个 ES6+ 特性时如何处理？**
+  新语法通常可以通过 Babel、SWC 等工具转译为较旧的 JavaScript；Promise、`Map` 等新增运行时 API 不能只靠语法转译，需要根据目标环境引入相应的 Polyfill。项目应结合浏览器兼容范围配置转译和补丁策略。
+
 - [ ] [0] [P2] **`var`、`let`、`const` 有什么区别？**
   答案：`var` 是函数作用域，可以重复声明，存在变量提升并初始化为 `undefined`；`let` 和 `const` 是块级作用域，存在暂时性死区，不能重复声明；`const` 必须初始化，且不能重新赋值。
 
@@ -556,6 +573,9 @@
 
 重点结论：
 
+- ES6 就是 ECMAScript 2015，ES6+ 泛指 ES2015 及之后的现代 JavaScript 特性。
+- ECMAScript 是语言标准，JavaScript 是该标准的实现和实际使用的语言。
+- 新语法可以转译，新增运行时 API 通常需要 Polyfill 才能兼容旧环境。
 - `let` 和 `const` 具有块级作用域，不存在变量提升行为上的可用性。
 - 箭头函数不能作为构造函数，不能使用 `arguments`，没有自己的 `this`。
 
