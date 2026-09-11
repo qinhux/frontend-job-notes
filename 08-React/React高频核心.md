@@ -13,7 +13,7 @@
 7. [[#7. useEffect|useEffect]]
 8. [[#8. useRef 与 useLayoutEffect|useRef 与 useLayoutEffect]]
 9. [[#9. memo、useMemo 与 useCallback|memo、useMemo 与 useCallback]]
-10. [[#10. Context、useReducer 与状态管理|Context、useReducer 与状态管理]]
+10. [[#10. Context、useReducer、Zustand 与服务器状态|Context、useReducer、Zustand 与服务器状态]]
 11. [[#11. key、协调与状态保留|key、协调与状态保留]]
 12. [[#12. 表单与受控组件|表单与受控组件]]
 13. [[#13. 异步渲染、Suspense 与并发能力|异步渲染、Suspense 与并发能力]]
@@ -26,7 +26,7 @@
 
 ## 不熟悉问题
 - [ ] ==[0] [P0] **React 是什么？它解决了什么问题？**==
-  React 是用于构建用户界面的 JavaScript 库，核心思想是**组件化**和**声明式 UI**。
+  React 是用于构建用户界面的 **JavaScript 库**，核心思想是**组件化**和**声明式 UI**。
   开发者描述“状态对应什么界面”，React 负责在状态变化后重新计算并更新必要的宿主环境内容，从而降低直接操作 DOM 和维护界面状态同步的复杂度。
   
 - [ ] ==[0] [P0] **JSX 是什么？浏览器能直接执行 JSX 吗？**==
@@ -38,8 +38,8 @@
   小写 JSX 标签会被当成原生标签，自定义组件则会被 React 当成组件调用。
   
 - [ ] ==[0] [P0] **props 和 state 有什么区别？**==
-  props 来自父组件，由父组件控制；
-  state 是组件对**交互和数据变化**的**内部记忆**，由组件更新。
+  props 来自父组件，由**父组件**控制；
+  state 是组件对**交互和数据变化**的**内部记忆**，由**组件更新**。
   两者变化都可能触发组件**重新渲染**，并且在某一次渲染中都表现为只读快照。
   
 - [ ] ==[0] [P0] **React 一次更新大致经历哪些阶段？**==
@@ -58,16 +58,14 @@
   Hook 只能在**函数组件**或**自定义 Hook 的顶层**调用，不能放在**普通循环、条件或嵌套函数**里。
   React 依赖每次渲染时稳定的 Hook 调用顺序，把内部状态与对应 Hook 位置关联起来。
 
+- [ ] ==[0] [P0] **hook为什么不能放在普通循环、条件或嵌套函数里，根本原因是什么？**==
+  **根本原因是 React 通过 Hook 的调用顺序，而不是变量名，来识别每个 Hook 对应的状态。**
+  每次组件渲染时，React 都会按照 Hook 的调用顺序，依次读取组件 Fiber 上保存的 Hook 状态。第一次渲染建立状态序列，后续渲染必须以相同顺序访问它们。
+  如果把 Hook 放进条件、循环或可能延迟执行的嵌套函数，不同渲染中的调用次数或顺序就可能改变，React 无法判断某次 `useState`、`useEffect` 对应之前的哪一份状态，从而造成状态错位。
+
 - [ ] ==[0] [P0] **自定义 Hook 是什么？**==
   自定义 Hook 是以 **`use` 开头**、内部可以调**用其他 Hook** 的**函数**，用于封装可复用的**状态逻辑**和**副作用管理**。
   每次调用自定义 Hook 都会获得独立状态；若要共享同一份数据，仍需要状态提升、Context 或外部 store。
-
-- [ ] ==[0] [P0] **Hooks 有哪些使用规则？为什么？**==
-  Hook 只能在函数组件或自定义 Hook 的顶层调用，不能放在普通循环、条件或嵌套函数里。
-  React 依赖每次渲染时稳定的 Hook 调用顺序，把内部状态与对应 Hook 位置关联起来。
-
-- [ ] ==[0] [P0] **自定义hook为什么不能放在xxxxxx，根本原因是什么？**==
-
   
 - [ ] ==[0] [P0] **`useState` 返回什么？**==
   `useState(initialState)` 返回**当前状态**和**状态更新函数**。
@@ -98,6 +96,10 @@
 - [ ] ==[0] [P0] **`useReducer` 适合什么场景？**==
   当状态结构复杂、多个更新操作相关，或希望集中描述“发生了什么”和“如何更新”时适合使用。
   reducer 应保持纯函数，根据当前 state 和 action 返回新 state，不直接修改旧 state。
+
+- [ ] ==[0] [P0] **Zustand 和 TanStack Query 分别解决什么问题？**==
+  Zustand 主要管理由前端拥有的客户端状态，例如主题、弹窗、筛选条件和跨组件交互状态；TanStack Query 主要管理来自后端的服务器状态，例如用户列表、订单详情和分页数据。
+  两者不是替代关系：Zustand 管理“前端当前怎么交互”，TanStack Query 管理“服务器数据如何获取、缓存和同步”。
 
 - [ ] ==[0] [P0] **列表渲染为什么需要 `key`？**==
   `key` 帮助 React 在**同级列表中**识别元素身份，从而在**插入、删除和排序**时正确复用节点与组件状态。
@@ -146,7 +148,8 @@
   小写 JSX 标签会被当成原生标签，自定义组件则会被 React 当成组件调用。
 
 - [ ] [0] [P0] **props 有什么特点？**
-  props 是父组件传给子组件的只读输入。子组件不应直接修改 props，而应通过回调通知父组件更新数据。
+  props 是父组件传给子组件的只读输入。
+  子组件不应直接修改 props，而应通过回调通知父组件更新数据。
   对同一次渲染而言，props 是一份快照。
 
 - [ ] [0] [P0] **`children` 是什么？**
@@ -165,7 +168,7 @@
   使用 `event.preventDefault()` 阻止默认行为，使用 `event.stopPropagation()` 阻止继续传播。
   从子组件传来的事件处理回调本质仍是普通函数调用，要区分它与浏览器事件冒泡。
 
-- [ ] [0] [P1] **组件之间有哪些常见通信方式？**
+- [ ] ==[0] [P1] **组件之间有哪些常见通信方式？**==
   父传子使用 props，子传父使用父组件下发的回调，兄弟组件通常把共享状态提升到共同父组件。
   跨层级共享可以使用 Context，复杂的跨页面或服务器状态再考虑状态管理库、请求缓存库或路由能力。
 
@@ -185,7 +188,7 @@
   数据通常从父组件通过 props 向下传递，子组件通过回调把用户意图向上通知。
   这种方向明确的数据流更容易追踪状态来源和定位更新原因。
 
-- [ ] [0] [P0] **什么是状态提升？**
+- [ ] ==[0] [P0] **什么是状态提升？**==
   当多个组件需要读取或修改同一份数据时，把状态移动到它们最近的共同父组件，再通过 props 和回调分发。
   这样可以避免多份状态互相同步，形成单一数据源。
 
@@ -269,7 +272,7 @@
   Effect、Memo 或 Callback 中使用的响应式值应出现在依赖数组中，否则闭包可能读取旧 props 或旧 state。
   正确做法通常是调整代码结构、使用函数式更新或把非响应式逻辑移出组件，而不是禁用依赖检查。
 
-- [ ] [0] [P1] **闭包与 Hooks 有什么关系？**
+- [ ] ==[0] [P1] **闭包与 Hooks 有什么关系？**==
   每次渲染都会创建新的函数和闭包，它们捕获那次渲染的 props、state 和局部变量。
   异步回调或缺少依赖的 Effect 可能因此读取旧值，这就是常说的陈旧闭包问题。
 
@@ -282,46 +285,151 @@
 ## 6. useState 与状态更新
 
 - [ ] ==[0] [P0] **`useState` 返回什么？**==
-  `useState(initialState)` 返回当前状态和状态更新函数。
+```js
+const [state, setState] = useState(initialState);
+```
+  `useState(initialState)` 返回：
+  1. **当前这次渲染中的状态值**；
+  2. **更新状态并触发重新渲染的函数**。
   更新函数接收新值，或者接收一个根据前一个状态计算新状态的函数。
 
-- [ ] [0] [P0] **什么时候必须使用函数式更新？**
-  当新状态依赖旧状态，尤其是同一批次连续更新或异步回调更新时，应写成 `setCount(count => count + 1)`。
-  更新函数会按顺序接收队列中前一次计算得到的状态。
+- [ ] ==[0] [P0] **调用更新函数会立刻修改当前代码中的变量吗？**==
+  state 是当前渲染的**快照**。
+  调用更新函数**不会**立刻修改当前代码中的变量：
+```js
+function handleClick() {
+  console.log(count); // 0
 
-- [ ] [0] [P0] **`useState` 的惰性初始化有什么作用？**
-  如果初始值计算开销较大，可以传函数 `useState(createInitialState)`，React 只在初始化时调用它。
-  传 `useState(createInitialState())` 会在每次组件执行时先计算函数结果。
+  setCount(count + 1);
 
-- [ ] [0] [P0] **更新对象或数组状态的正确方式是什么？**
-  使用展开运算符、`map`、`filter` 等创建新引用，例如 `setUser(user => ({ ...user, name }))`。
-  不要直接 `push`、修改属性后再把同一个引用传回去。
+  console.log(count); // 仍然是 0
+}
+```
+  这里的 `count` 属于当前这次渲染，是一个不会被修改的快照。`setCount` 请求 React 使用新状态进行下一次渲染。
+
+- [ ] ==[0] [P0] **什么时候必须使用函数式更新？**==
+当新状态依赖旧状态，尤其是同一批次连续更新或异步回调更新时，使用函数式更新。
+```js
+// 新值与旧值无关
+setName('张三');
+
+// 新值依赖旧值
+setCount(count => count + 1);
+```
+更新函数会按顺序接收队列中前一次计算得到的状态。
+  
+- [ ] ==[0] [P0] **React 会批量处理状态更新**==
+React 通常不会在每次调用 `setState` 后立即更新页面，而是收集同一事件中的多个更新，再统一进行渲染：
+```js
+function handleClick() {
+  setName('张三');
+  setAge(age => age + 1);
+  setVisible(true);
+}
+```
+这样可以减少不必要的重复渲染。
+
+- [ ] ==[0] [P0] **对象和数组不能直接修改**==
+React 将 state 视为只读数据
+使用展开运算符、`map`、`filter` 等创建新引用，例如 `setUser(user => ({ ...user, name }))`。
+不要直接 `push`、修改属性后再把同一个引用传回去。
+  
+应该创建新对象：
+```js
+setUser(previousUser => ({
+  ...previousUser,
+  age: 21
+}));
+```
+数组也一样：
+```js
+const [todos, setTodos] = useState([]);
+
+// ✅ 创建新数组
+setTodos(previousTodos => [
+  ...previousTodos,
+  { id: 1, text: '学习 React' }
+]);
+```
+
+- [ ] ==[0] [P0] **`useState`惰性初始化有什么作用**==
+如果初始状态计算成本较高，可以传入初始化函数：
+```js
+const [todos, setTodos] = useState(() => {
+  return createInitialTodos();
+});
+```
+区别是：
+```js
+// 每次组件执行都会调用，只有第一次的结果会被采用
+useState(createInitialTodos());
+
+// React 只在初始化时调用（初始值计算开销较大时）
+useState(createInitialTodos);
+```
+（函数组件每次渲染都会重新执行，而 state 初始化只发生在组件首次挂载时）
+初始化函数应该是纯函数。开发环境开启严格模式时，React 可能调用它两次来检查是否存在副作用
 
 - [ ] [0] [P1] **把函数保存到 state 时要注意什么？**
   `useState(fn)` 会把 `fn` 当成初始化函数执行；如果要把函数本身作为值，应写成 `useState(() => fn)`。
   更新时同理，保存新函数可写成 `setState(() => nextFn)`。
 
-- [ ] [0] [P1] **React 如何判断 state 更新是否可以跳过？**
-  当新旧状态通过 `Object.is` 比较相同时，React 通常会跳过不必要的后续更新。
-  直接修改对象后传回同一引用可能因此无法产生预期渲染，这也是状态应不可变更新的原因之一。
+- [ ] ==[0] [P0] **React 如何判断 state 更新是否可以跳过？**==
+React 使用 `Object.is` 比较新旧状态：
+
+```js
+setCount(count);
+```
+
+如果新状态与当前状态相同，React通常会跳过对子组件和 DOM 的更新。这也是不能直接修改对象再传回原引用的原因。
 
 ## 7. useEffect
 
-- [ ] ==[0] [P0] **`useEffect` 的正确定位是什么？**==
-  `useEffect` 用于让组件与 React 外部系统同步，例如网络连接、定时器、浏览器事件、第三方组件或 DOM API。
-  如果只是根据 props 和 state 计算展示数据，通常不需要 Effect，直接在渲染时计算即可。
+- [ ] ==[0] [P0] **`useEffect` 是什么？有什么作用？**==
+`useEffect` 是 React 中用于处理“副作用”的 Hook。
+所谓副作用，就是组件渲染之外、需要与外部系统交互的操作，例如：
+- 请求接口
+- 设置定时器
+- 监听浏览器事件
+- 操作 DOM
+- 建立 WebSocket 连接
+- 与第三方组件同步状态
+如果只是根据 props 和 state 计算展示数据，通常不需要 Effect，直接在渲染时计算即可。
+
+- [ ] ==[0] [P0] **`useEffect` 基本写法？**==
+```js
+import { useEffect } from 'react';
+
+function Example() {
+  useEffect(() => {
+    // 副作用逻辑
+
+    return () => {
+      // 可选：清理逻辑
+    };
+  }, [依赖项]);
+
+  return <div>Hello</div>;
+}
+```
 
 - [ ] ==[0] [P0] **依赖数组的三种写法分别表示什么？**==
-  不传依赖数组：每次提交后都执行；传空数组：挂载后执行，并在卸载时清理；传 `[a, b]`：挂载后执行，之后当依赖变化时先清理旧 Effect，再建立新 Effect。
+  不传依赖数组：每次提交后都执行；
+  传空数组：挂载后执行，并在卸载时清理；
+  传 `[a, b]`：挂载后执行，之后当依赖变化时先清理旧 Effect，再建立新 Effect。
   依赖比较使用 `Object.is`。
 
 - [ ] ==[0] [P0] **Effect 的清理函数什么时候执行？**==
-  组件卸载时会执行；依赖变化准备重新执行 Effect 时，也会先用旧值执行上一次清理。
-  清理应与建立过程对称，例如订阅对应退订、定时器对应清除、连接对应断开。
+  Effect 的清理函数主要在两种情况下执行：
+1. 组件从页面中**卸载**时执行。
+2. 依赖项变化、Effect 即将重新执行时，React 会先执行上一次 Effect 的清理函数，再使用新的依赖值执行 Effect。
+清理逻辑应该与副作用的建立过程对称，例如注册事件对应移除事件、创建定时器对应清除定时器、建立连接对应断开连接。
+在开发环境的 StrictMode 下，React 还会额外执行一次“建立 → 清理 → 再建立”，用于检查清理逻辑。
 
 - [ ] [0] [P0] **为什么 Effect 会出现无限循环？**
-  Effect 更新了某个 state，而这次更新又让 Effect 的依赖发生变化，就可能反复执行。
-  常见原因还包括把每次渲染都会新建的对象或函数作为依赖；应先确认是否真的需要 Effect，再减少不必要的依赖来源。
+  当 Effect 直接或间接更新了 state，而这次更新触发重新渲染，并使 Effect 的某个依赖发生变化时，Effect 就会再次执行，从而可能形成无限循环。
+  每次渲染都会重新创建的对象、数组或函数，可能导致依赖持续变化。
+   排查时应先确认是否真的需要 Effect；如需使用，应调整代码结构，移除不必要的对象或函数依赖，而不是直接遗漏 Effect 实际使用的依赖项。
 
 - [ ] [0] [P0] **为什么不能为了“只执行一次”而忽略依赖？**
   Effect 使用了响应式值却不声明依赖，会捕获首次渲染的旧值，产生陈旧闭包和难以发现的同步问题。
@@ -332,23 +440,30 @@
   完整项目通常还要处理缓存、去重、服务端渲染和加载状态，可优先使用框架的数据加载能力或请求缓存库。
 
 - [ ] [0] [P1] **开发环境中 Effect 为什么可能执行两次？**
-  在 Strict Mode 下，React 会在开发环境额外执行一次建立与清理，用来暴露缺少清理或不可重复执行的副作用。
+  在 **Strict Mode** 下，React 会在开发环境额外执行一次建立与清理，用来暴露缺少清理或不可重复执行的副作用。
   这不是生产环境重复挂载的业务语义，不应通过全局标记掩盖，而应让 Effect 的清理逻辑完整。
-
-- [ ] [0] [P1] **一个 Effect 应该做多件不相关的事情吗？**
-  不建议。每个 Effect 应描述一个独立同步过程，让依赖和清理保持清晰。
-  不相关逻辑拆开后，其中一项依赖变化不会误触发另一项逻辑。
 
 重点结论：
 
 - Effect 用于同步外部系统，不是普通数据计算工具。
-- 依赖要完整，清理要与建立过程对称。
 - 请求数据要处理取消或忽略旧结果，防止竞态。
 
 ## 8. useRef 与 useLayoutEffect
 
+- [ ] ==[0] [P0] **介绍一下`useRef` ？**==
+`useRef` 是 React 提供的 Hook，用来**保存**一个在**多次渲染之间**保持不变的**引用**。
+返回一个对象
+```js
+{
+  current: initialValue
+}
+```
+
 - [ ] ==[0] [P0] **`useRef` 有哪些常见用途？**==
-  一是获取并操作 DOM 节点，二是保存不参与渲染的可变值，例如定时器 ID、上一次值或第三方实例。
+  1. 获取并操作 DOM 节点。
+  2. 保存不影响页面渲染的数据，例如定时器 ID。
+  3. 保存上一次的值。
+  4. 保存最新值，解决异步回调中的旧值问题。
   ref 对象在多次渲染间保持稳定，修改 `ref.current` 不会触发重新渲染。
 
 - [ ] ==[0] [P0] **`useRef` 和 `useState` 应该如何选择？**==
@@ -357,33 +472,56 @@
 
 - [ ] [0] [P1] **为什么不应在渲染过程中随意读写 `ref.current`？**
   渲染应保持纯粹，而 ref 是可变数据。在渲染中依赖或修改它可能让相同输入得到不同结果，并破坏并发渲染假设。
-  DOM ref 通常在事件处理函数或 Effect 中访问。
+  更适合在事件处理函数或 Effect 中操作。
 
-- [ ] ==[0] [P1] **`useEffect` 和 `useLayoutEffect` 有什么区别？**==
-  `useLayoutEffect` 在 DOM 提交后、浏览器绘制前同步执行，会阻塞绘制；`useEffect` 通常在绘制后执行，不阻塞页面显示。
-  只有测量布局并需要在绘制前同步修正时才使用 `useLayoutEffect`，普通副作用优先使用 `useEffect`。
-
-- [ ] [0] [P1] **如何向父组件暴露有限的命令式能力？**
-  可以传递 ref，并结合 `useImperativeHandle` 暴露 `focus`、`scrollTo` 等有限方法。
-  优先使用 props 表达数据流，只有焦点、滚动、媒体控制或第三方命令式 API 等场景才使用命令式句柄。
+- [ ] ==[0] [P1] **什么是`useLayoutEffect` ？和`useEffect` 有什么区别？**==
+`useLayoutEffect` 是 React 中用于执行“布局副作用”的 Hook。
+它的用法和 `useEffect` 基本相同，但执行时机不同：
+ `useLayoutEffect` 在 DOM 提交后、浏览器绘制前同步执行，会**阻塞**浏览器绘制；`useEffect` 通常在绘制后执行，不阻塞浏览器绘制。
+```
+组件渲染
+→ React 更新 DOM
+→ useLayoutEffect
+→ 浏览器绘制页面
+→ useEffect（通常）
+```
+  它适合读取 DOM 尺寸、调整元素位置，以及避免页面在绘制后发生视觉闪烁。只有测量布局并需要在绘制前同步修正时才使用 `useLayoutEffect`，普通副作用优先使用 `useEffect`。
 
 ## 9. memo、useMemo 与 useCallback
 
 - [ ] ==[0] [P0] **`memo`、`useMemo`、`useCallback` 分别缓存什么？**==
-  `memo` 根据 props 比较尝试跳过组件重新渲染；
-  `useMemo` 缓存计算结果；
-  `useCallback` 缓存函数引用。
+  `memo`、`useMemo`、`useCallback` 都用于减少不必要的渲染或计算，但缓存对象不同。
+  ![[截屏2026-09-11 11.27.20.png]]
   它们都是性能优化手段，不应被当作修复业务正确性的工具。
 
 - [ ] [0] [P0] **`memo` 为什么有时无效？**
-  默认 props 比较基于浅层的 `Object.is`。父组件每次渲染都传入新的对象、数组或函数引用时，即使内容相同也会被认为 props 变化。
+  默认 props 比较基于浅层的 `Object.is`。
+  父组件每次渲染都传入新的对象、数组或函数引用时，即使内容相同也会被认为 props 变化。
   组件自己 state 或读取的 Context 变化时，`memo` 也不能阻止其重新渲染。
 
-- [ ] ==[0] [P0] **`useMemo` 适合哪些场景？**==
-  适合缓存可感知的昂贵计算，或为已做 memo 的子组件、其他 Hook 依赖提供稳定引用。
+
+- [ ] ==[0] [P0] **`useMemo` 主要用途？**==
+  1. 缓存可感知的昂贵计算。
+```js
+const result = useMemo(() => {
+  return expensiveCalculation(data);
+}, [data]);
+```
+  1. 保持对象或数组引用稳定。
+```js
+const user = useMemo(() => {
+  return {
+    name,
+    age
+  };
+}, [name, age]);
+
+return <UserInfo user={user} />;
+```
   简单计算无需使用，缓存本身也有比较、内存和代码复杂度成本。
 
 - [ ] ==[0] [P0] **`useCallback` 适合哪些场景？**==
+  `useCallback` 用于缓存函数引用。
   常用于把回调传给 `memo` 子组件，或让函数作为其他 Hook 的稳定依赖。
   如果没有依赖引用稳定性的消费者，只包一层 `useCallback` 通常没有收益。
 
@@ -395,32 +533,127 @@
   浅比较关注引用。只要某个 props 每次都是新对象或新函数，整个 `memo` 比较就无法命中。
   可以移动常量、调整组件边界或在确有收益时稳定引用，但不要机械地给所有值加缓存。
 
-重点结论：
+## 10. Context、useReducer、Zustand 与服务器状态
 
-- `memo` 缓存组件结果，`useMemo` 缓存值，`useCallback` 缓存函数引用。
-- 优化前先定位瓶颈，引用稳定性只在有消费者时才有意义。
-- 记忆化不保证业务正确性，也不是越多越好。
-
-## 10. Context、useReducer 与状态管理
+- [ ] ==[0] [P0] **三者是什么关系？**==
+  在 React 中，可以先这样理解三者的关系：
+  - `Context`：解决“状态怎么传到很深的组件”
+  - `useReducer`：解决“复杂状态怎么组织和更新”
+  - `Context + useReducer`：组成一种轻量级的跨组件状态管理方案
 
 - [ ] ==[0] [P0] **Context 解决了什么问题？**==
-  Context 可以向组件树深处传递数据，避免主题、语言、认证信息等被很多中间组件层层转发。
-  它是依赖注入和数据传递机制，不等于完整的全局状态管理方案。
+ Context 可以把数据直接提供给整棵子树，
+ 适合存放：
+- 当前登录用户
+- 主题和语言
+- 权限信息
+- 路由相关数据
+- 某个业务模块内大量组件共享的状态
+它是依赖注入和数据传递机制，不等于完整的全局状态管理方案。
 
-- [ ] [0] [P0] **Context 为什么可能造成大范围重新渲染？**
-  Provider 的 `value` 变化时，读取该 Context 的消费者会更新。
-  如果每次都创建新的对象 value，或者把大量高频变化数据放进同一个 Context，更新范围会变大。
+- [ ] ==[0] [P0] **Context 为什么可能造成大范围重新渲染？**==
+  当 Provider 的 `value` 发生变化时，**读取**该 Context 的组件会重新渲染。
+  如果每次都创建新的**对象** value，或者把大量**高频变化**数据放进同一个 Context，更新范围会变大。
 
 - [ ] [0] [P1] **如何优化 Context？**
   按变化频率和职责拆分 Context，把 state 与 dispatch 分开，保持 Provider value 的必要稳定性，并缩小 Provider 范围。
   对高频、细粒度订阅场景，可以选择支持 selector 的外部 store。
+
+- [ ] ==[0] [P1] **什么是useReducer？**==
+`useReducer` 是另一种管理组件状态的方式。
+基本形式：
+```js
+const [state, dispatch] = useReducer(reducer, initialState);
+```
+其中：
+- `state`：当前状态
+- `dispatch`：发送一个动作
+- `reducer`：根据旧状态和动作计算新状态
+- `initialState`：初始状态
+例如计数器：
+```js
+import { useReducer } from 'react';
+
+const initialState = {
+  count: 0,
+};
+
+function reducer(state, action) {
+  switch (action.type) {
+    case 'increment':
+      return {
+        ...state,
+        count: state.count + 1,
+      };
+
+    case 'decrement':
+      return {
+        ...state,
+        count: state.count - 1,
+      };
+
+    case 'reset':
+      return initialState;
+
+    default:
+      throw new Error(`未知 action：${action.type}`);
+  }
+}
+
+export default function Counter() {
+  const [state, dispatch] = useReducer(reducer, initialState);
+
+  return (
+    <>
+      <p>{state.count}</p>
+
+      <button onClick={() => dispatch({ type: 'increment' })}>
+        +1
+      </button>
+
+      <button onClick={() => dispatch({ type: 'decrement' })}>
+        -1
+      </button>
+
+      <button onClick={() => dispatch({ type: 'reset' })}>
+        重置
+      </button>
+    </>
+  );
+}
+```
+它的运行过程是：
+```
+用户点击按钮
+    ↓
+dispatch(action)
+    ↓
+reducer(当前状态, action)
+    ↓
+返回新状态
+    ↓
+组件重新渲染
+```
+Reducer 应当是**纯函数**：
+```
+function reducer(state, action) {
+  return nextState;
+}
+```
+不要在 reducer 中：
+- 发送网络请求
+- 操作 DOM
+- 设置定时器
+- 修改外部变量
+- 直接修改原状态
 
 - [ ] ==[0] [P0] **`useReducer` 适合什么场景？**==
   当状态结构复杂、多个更新操作相关，或希望集中描述“发生了什么”和“如何更新”时适合使用。
   reducer 应保持纯函数，根据当前 state 和 action 返回新 state，不直接修改旧 state。
 
 - [ ] [0] [P0] **`useState` 和 `useReducer` 如何选择？**
-  简单、独立状态优先 `useState`；状态转换多、字段相关或更新规则复杂时，`useReducer` 更利于集中维护和测试。
+  简单、独立状态优先 `useState`；
+  状态转换多、字段相关或更新规则复杂时，`useReducer` 更利于集中维护和测试。
   两者都属于组件本地状态，不意味着使用 reducer 就自动成为全局状态。
 
 - [ ] [0] [P1] **前端状态通常可以分为哪些类型？**
@@ -431,11 +664,143 @@
   当大量远距离组件共享高频状态、需要细粒度订阅、复杂调试能力、跨页面持久化或组件外访问时可以考虑。
   应先判断状态能否局部化、提升或通过组合解决，再根据团队和业务选择方案。
 
+### Zustand
+
+- [ ] ==[0] [P0] **Zustand 是什么？解决了什么问题？**==
+  Zustand 是轻量级的客户端状态管理库，通过 store 保存状态和更新方法，组件使用 Hook 读取或修改 store。
+  它适合管理跨组件共享的客户端状态，并提供细粒度订阅、组件外访问、持久化和调试工具等能力，通常不需要在根组件额外包 Provider。
+
+- [ ] ==[0] [P0] **Zustand 与 `Context + useReducer` 有什么区别？**==
+  `Context + useReducer` 使用 React 内置能力完成状态更新和跨层传递，适合范围明确、更新频率不高的子树状态；Zustand 把状态放进 React 组件树之外的 store，并允许组件通过 selector 订阅需要的部分。
+  当共享范围大、更新频繁、需要组件外访问或精细控制重新渲染时，Zustand 通常更方便；简单场景无需为了使用状态库而引入 Zustand。
+
+- [ ] ==[0] [P0] **Zustand 的基本使用方式是什么？**==
+```js
+import { create } from 'zustand';
+
+export const useCounterStore = create(set => ({
+  count: 0,
+  increment: () => set(state => ({ count: state.count + 1 }))
+}));
+
+function Counter() {
+  const count = useCounterStore(state => state.count);
+  const increment = useCounterStore(state => state.increment);
+
+  return <button onClick={increment}>{count}</button>;
+}
+```
+  `create` 创建 store，`set` 更新状态；组件调用 store Hook，并通过 selector 选择自己需要的数据或方法。
+
+- [ ] [0] [P1] **Zustand 的 selector 有什么作用？**
+  selector 接收完整 store 并返回组件真正需要的部分，例如 `useStore(state => state.count)`。
+  组件订阅的是 selector 的结果；无关状态变化且选择结果没有变化时，组件可以跳过这次 store 更新带来的重新渲染，因此应避免无条件选择整个 store。
+
+- [ ] [0] [P1] **Zustand 一次选择多个值时要注意什么？**
+  如果 selector 每次都返回新的对象或数组，默认引用比较会认为结果发生变化，可能造成额外重新渲染。
+  可以分别订阅多个原始值，或在确有需要时使用合适的浅比较方案；不要为了形式整齐就始终返回新对象。
+
+- [ ] [0] [P1] **Zustand 中应该把状态和 action 放在一起吗？**
+  常见做法是在 store 中同时声明状态和修改它的方法，使更新入口集中，例如 `cartItems` 与 `addItem`。
+  复杂项目可以按业务切分多个 store 或 slice，但要保持边界清晰，避免形成一个包含所有业务数据的巨型 store。
+
+- [ ] [0] [P1] **Zustand 持久化应该注意什么？**
+  `persist` 中间件可以把指定状态保存到 `localStorage` 等存储，但应只持久化确实需要跨刷新保留的数据。
+  敏感信息、短期状态和可由服务器重新获取的数据通常不应直接持久化；还要考虑旧版本数据迁移、初始化水合以及服务端渲染时浏览器存储不可用的问题。
+
+### TanStack Query 与服务器状态
+
+- [ ] ==[0] [P0] **什么是客户端状态和服务器状态？**==
+  客户端状态由当前前端会话拥有，例如弹窗是否打开、当前标签页和未提交的筛选条件；服务器状态由后端拥有，浏览器拿到的只是某个时刻的副本，例如用户、订单和商品库存。
+  服务器状态可能被其他客户端修改，会过期并需要重新同步，因此它除了保存数据，还要处理加载、错误、缓存、失效和重新请求。
+
+- [ ] ==[0] [P0] **TanStack Query 是什么？解决了什么问题？**==
+  TanStack Query 是异步数据和服务器状态管理库，负责围绕请求处理缓存、请求状态、重复请求协调、过期判断、后台重新获取、重试和失效等问题。
+  它不替代 `fetch` 或 Axios：请求函数负责通信，TanStack Query 负责管理这次请求产生的数据及其生命周期。
+
+- [ ] ==[0] [P0] **TanStack Query 的基本使用方式是什么？**==
+```js
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery
+} from '@tanstack/react-query';
+
+const queryClient = new QueryClient();
+
+function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <TodoList />
+    </QueryClientProvider>
+  );
+}
+
+function TodoList() {
+  const { data, isPending, error } = useQuery({
+    queryKey: ['todos'],
+    queryFn: () => fetch('/api/todos').then(response => {
+      if (!response.ok) throw new Error('请求失败');
+      return response.json();
+    })
+  });
+
+  if (isPending) return <p>加载中...</p>;
+  if (error) return <p>{error.message}</p>;
+
+  return data.map(todo => <div key={todo.id}>{todo.title}</div>);
+}
+```
+  `QueryClientProvider` 提供查询客户端；`useQuery` 用 `queryKey` 标识缓存，用 `queryFn` 获取数据，并返回数据及请求状态。
+
+- [ ] ==[0] [P0] **`queryKey` 有什么作用？应该如何设计？**==
+  `queryKey` 是查询数据的缓存身份，TanStack Query 根据它查找、共享、更新和失效缓存。
+  所有影响请求结果的参数都应进入 key，并保持可序列化和含义稳定，例如 `['todos', { status, page }]`；列表和详情应使用可预测的层级结构，方便按前缀批量失效。
+
+- [ ] ==[0] [P1] **`staleTime` 和 `gcTime` 有什么区别？**==
+  `staleTime` 表示数据在多长时间内仍被认为新鲜；新鲜期间通常不因挂载、窗口重新聚焦等时机自动重新请求。
+  `gcTime` 表示查询没有活跃订阅者后，其缓存最多保留多久再被垃圾回收。前者控制“多久需要重新验证”，后者控制“无人使用后缓存留多久”。
+
+- [ ] [0] [P1] **`isPending`、`isFetching` 和 `isLoading` 有什么区别？**
+  `isPending` 表示当前还没有成功数据；`isFetching` 表示查询函数正在运行，包括首次请求和已有数据时的后台刷新。
+  `isLoading` 表示首次查询正在实际请求，可理解为 `isPending && isFetching`。展示首次骨架屏通常看 `isPending` 或 `isLoading`，展示后台刷新提示看 `isFetching`。
+
+- [ ] ==[0] [P0] **`useQuery` 和 `useMutation` 分别用于什么场景？**==
+  `useQuery` 用于按 key 读取并缓存服务器数据，适合 GET 式的查询；`useMutation` 用于新增、修改、删除或触发服务器操作。
+  mutation 成功后通常更新对应缓存，或者把相关 query 标记为失效，使界面重新获取服务器的最新结果。
+
+- [ ] [0] [P1] **为什么 mutation 成功后经常调用 `invalidateQueries`？**
+  写操作可能让已有查询缓存变旧，例如新增待办后，原来的 `['todos']` 列表已经不再可信。
+  `invalidateQueries` 会把匹配查询标记为失效，活跃查询通常会在后台重新获取；它表达的是“这份缓存需要重新验证”，不等于直接删除所有缓存。
+
+- [ ] [0] [P1] **什么是乐观更新？失败后如何处理？**
+  乐观更新是在服务器响应前先修改本地缓存，让交互立即显示成功结果。
+  mutation 开始前应取消相关查询并保存旧缓存，失败时用旧值回滚，结束后再使查询失效并与服务器结果对齐；不容易可靠回滚的操作更适合等待服务器确认。
+
+- [ ] [0] [P1] **TanStack Query 会自动避免所有重复请求吗？**
+  不会。相同 `queryKey` 的并发查询通常可以共享进行中的请求和缓存，但错误的 key、不同参数、查询被认为过期、组件重新挂载或窗口重新聚焦都可能触发请求。
+  排查时应检查 queryKey、`staleTime`、失效操作和重新获取配置，而不是简单认为出现多次网络请求就是缺陷。
+
+### Zustand 与 TanStack Query 的选择
+
+- [ ] ==[0] [P0] **Zustand 和 TanStack Query 有什么区别？**==
+  Zustand 主要解决客户端状态的存储、修改和组件订阅；TanStack Query 主要解决服务器状态的请求、缓存、同步和失效。
+  判断标准不是“是否全局共享”，而是谁拥有这份数据：前端拥有的数据适合 Zustand，后端拥有且可能过期的数据适合 TanStack Query。
+
+- [ ] ==[0] [P1] **为什么通常不把接口数据再复制到 Zustand？**==
+  TanStack Query 已经把接口结果保存在 query cache 中，再复制到 Zustand 会形成两份状态源，需要额外处理更新、失效和一致性。
+  通常让服务器数据留在 Query 缓存，只把选中 ID、筛选条件和弹窗状态等客户端数据放到 Zustand；只有经过明确权衡的离线编辑草稿等场景才考虑复制或脱离服务器缓存管理。
+
+- [ ] [0] [P1] **Zustand 和 TanStack Query 如何配合？**
+  Zustand 可以保存 `selectedProductId`、排序方式或面板开关，TanStack Query 根据这些值组成 `queryKey` 并请求商品详情或列表。
+  这种划分让 Zustand 表达用户交互意图，让 TanStack Query 负责服务器数据的生命周期，两边都保持单一数据源。
+
 重点结论：
 
-- Context 适合跨层传值，但 value 变化会更新消费者。
-- `useReducer` 适合集中表达复杂状态转换，reducer 必须纯粹。
-- 状态要分类治理，服务器状态与客户端 UI 状态不是一回事。
+- Context 负责跨组件树传值，`useReducer` 负责集中组织状态转换。
+- Zustand 适合跨组件客户端状态，selector 用于细粒度订阅。
+- TanStack Query 适合服务器状态，核心是 queryKey、缓存、新鲜度和失效。
+- 不要默认把 Query 缓存复制进 Zustand，两者应按状态所有权分工。
 
 ## 11. key、协调与状态保留
 
@@ -618,8 +983,6 @@
 
 ## 17. 现代 React 能力
 
-> 这一节涉及较新的 React 与框架能力。项目是否可用取决于 React 版本、构建工具和所用框架，面试时应先说明项目技术栈。
-
 - [ ] [0] [P1] **`use` API 的作用是什么？**
   `use` 可以在组件中读取 Promise 或 Context 等资源；读取未完成的 Promise 时会让组件挂起，由最近的 Suspense 边界展示等待界面。
   它与普通 Hook 的调用限制不完全相同，但传入的 Promise 应来自稳定缓存或框架数据层，避免渲染时反复创建。
@@ -697,11 +1060,12 @@
 
 1. 自定义 Hook
 2. `memo`、`useMemo`、`useCallback`
-3. Context 与 `useReducer`
-4. Effect 依赖、清理和请求竞态
-5. Suspense、懒加载和 Transition
-6. 状态分类与性能排查
-7. 错误边界与 Strict Mode
+3. Context、`useReducer` 与 Zustand
+4. 客户端状态、服务器状态与 TanStack Query
+5. Effect 依赖、清理和请求竞态
+6. Suspense、懒加载和 Transition
+7. 状态分类与性能排查
+8. 错误边界与 Strict Mode
 
 第三轮结合项目表达：
 
