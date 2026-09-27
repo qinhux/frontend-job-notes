@@ -162,23 +162,8 @@
   回调函数让异步完成后可以继续处理结果，但多层异步嵌套会造成回调地狱，也会让错误处理和流程控制变复杂。
 
 - [ ] [0] [P0] **什么是Promise？**
-  JavaScript 中表示“**未来才会得到结果**”的**对象**。
-```js
-const promise = new Promise((resolve, reject) => {
-  setTimeout(() => {
-    resolve('请求成功');
-    // reject(new Error('请求失败'));
-  }, 1000);
-});
-
-promise
-  .then((value) => {
-    console.log(value); // 请求成功
-  })
-  .catch((error) => {
-    console.error(error);
-  });
-```
+  JavaScript 用来表示“一个异步操作将来会得到什么结果”的对象。
+  ![[截屏2026-09-24 13.44.59.png|531]]
 
 - [ ] [0] [P0] **Promise 解决了什么问题？**
   Promise 用**链式调用**表达异步流程，统一成功和失败状态，改善回调地狱，也让错误可以通过 `catch` 统一处理。
@@ -189,23 +174,14 @@ promise
 
 - [ ] [0] [P2] **什么是回调地狱？**
   多个存在**先后依赖**的异步操作，使用层层嵌套的回调函数来编排，导致代码不断向右缩进、难读、难维护、错误处理分散的情况
-```js
-login((token) => {
-  getUser(token, (user) => {
-    getOrders(user.id, (orders) => {
-      pay(orders[0], (result) => {
-        console.log(result);
-      });
-    });
-  });
-});
-```
+  ![[截屏2026-09-24 13.47.38.png|463]]
 
 - [ ] ==[0] [P0] **`then` 为什么可以链式调用？**==
   因为 `then` 会返回一个新的 Promise。
   回调的返回值会影响新 Promise 的状态：返回普通值会变成成功值，抛出错误会变成失败，返回 Promise 则跟随它的状态。
 
 - [ ] ==[0] [P0] **`Promise.all`、`Promise.race`、`Promise.allSettled`、`Promise.any` 有什么区别？**==
+  **它们接收一个可迭代对象，通常是 Promise 数组；数组元素也允许是普通值。若异步任务写成函数，需要先调用，取得 Promise 再传进去。**并返回一个**新的 Promise**
   `all` 全部成功才成功，有一个失败就失败；
   `race` 谁先完成就采用谁的结果；
   `allSettled` 等全部结束，不管成功失败；
