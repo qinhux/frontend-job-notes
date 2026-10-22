@@ -1,8 +1,5 @@
-## 一、介绍项目
-
-### 项目介绍
-
-#### 介绍
+## 一、项目介绍
+### 这是一个什么项目？
 我参与的是 Muse 前端主项目，它是一款面向知识工作者的 AI Agent Web 应用。
 
 它和普通聊天机器人最大的区别是，除了支持流式 AI 对话，还能够调用技能和第三方连接器完成任务，例如搜索资料、处理文件、生成图片或文档，并把生成的内容沉淀到资料库。另外，项目还支持工作记忆、定时任务、多会话，以及 Telegram、微信等外部渠道接入。
@@ -22,15 +19,69 @@
 我主要负责聊天消息处理模块，包括业务事件去重、按组件 ID 归并增量内容、维护消息状态和展示顺序，以及历史快照与实时消息的合并。处理后的状态会通过渲染帧调度批量同步到 Zustand。
 同时，我参与 SSE 消费链路和历史分页查询的接入。接收层使用项目已有的 SSE 适配和异步队列，我主要负责原始帧到业务事件的转换，以及后续消息处理。**
 
-#### 追问
 解决过哪个最有技术含量的问题？
 最终取得了什么结果？
 面试官通常更关心：为什么这样设计、遇到了什么问题、方案有什么取舍，以及你在其中实际做了什么。
+你主要负责哪些内容？
+负责的内容边界
 
-### 架构介绍
+#### Hook 到 HTTP 层数据流
+```
+Hook       编排发送流程、处理业务事件
+  ↓
+Query      调用 Service，把 SSE 帧转换成业务事件
+  ↓
+Service    封装聊天接口的地址和请求方式
+  ↓
+HTTP 层    负责实际网络通信
+```
+**调用方向向下，返回的数据向上传递**：HTTP 收到数据 → Service 输出 SSE 帧 → Query 解码并输出业务事件 → Hook 处理事件。
 
-你需要能顺着代码讲完这条链路：
 
+![[截屏2026-10-03 16.52.10.png]]
+
+| 名词                  | 在这里是什么                                     |
+| ------------------- | ------------------------------------------ |
+| chunk，网络数据块         | 网络这一次交给程序的一段字节，不保证完整                       |
+| SSE 帧               | 按 SSE 格式解析出来的一条记录，包含 `event`、`data`、`id` 等 |
+| 业务事件                | 项目理解的对象，例如“组件 c1 新增一段回复”                   |
+| 消息                  | 页面上的一条内容，可能由很多业务事件共同生成                     |
+| Adapter             | 把 SSE 帧翻译成统一业务事件                           |
+| Pipeline            | 管理事件去重、状态处理和状态提交的入口                        |
+| Processor / Handler | 根据事件类型，执行具体的状态更新规则                         |
+| Store               | 保存状态，并通知订阅这些状态的页面                          |
+
+| 层                   | 接收什么         | 主要职责                          | 交出什么                |
+| ------------------- | ------------ | ----------------------------- | ------------------- |
+| SSE 解析              | 网络字节块        | 拼接、分割完整记录                     | SSE 帧               |
+| 异步队列                | SSE 帧        | 暂存帧，让消费者按顺序异步读取               | SSE 帧               |
+| Adapter             | SSE 帧        | 解析并统一业务字段                     | 业务事件                |
+| Manager             | 业务事件生成器      | 持续消费事件，管理流生命周期                | 调用 `onEvent(event)` |
+| Pipeline            | 会话 ID + 业务事件 | 去重、读取最新状态、调用 Processor、安排提交   | 最新的会话状态和展示消息        |
+| Processor / Handler | 当前状态 + 事件    | Processor 选择处理规则，Handler 执行规则 | 新状态                 |
+| Store               | 提交的状态和消息     | 保存数据，通知订阅者                    | 可供页面订阅的数据           |
+| UI                  | 订阅的数据        | 根据内容和状态渲染                     | 用户看到的页面             |
+
+其中 **Pipeline 调用 Processor / Handler**，它们属于包含关系：
+```
+Pipeline
+  ├─ 检查是否重复
+  ├─ 读取最新状态
+  ├─ 调用 Processor
+  │    └─ 选择 Handler，计算新状态
+  └─ 暂存结果，安排提交
+```
+再把代码中的连接位置补进去：
+- **HTTP / Service**：负责请求配置、鉴权、重连等，并向上传递原始帧。
+- **Query**：逐帧调用 Adapter，再逐个 `yield` 业务事件。
+- **页面 Hook**：注册回调，把 Manager 的事件交给正确会话的 Pipeline。
+#### AI 正在输出时发送下一条消息会发生什么？
+AI 正在输出时，用户仍然可以提交下一条消息。
+普通发送会先把新消息加入前端消息队列，不会因为这次提交就直接停止当前回复，也不会立即走新的消息发送流程。
+此外，界面还有“立即发送”和“停止生成”入口。停止生成会保留已输出内容、结束本地流式状态，通过 DELETE 接口通知后端停止，并停止当前流的消费。
+#### 为什么点击停止生成后，还会继续流式输出一段时间？
+### SSE 数据流介绍
+需要能顺着代码讲完这条链路：
 ```
 SSE 原始帧
 → 协议适配，得到统一事件
@@ -38,22 +89,278 @@ SSE 原始帧
 → Processor / Handler 更新消息状态
 → 按帧同步 Zustand
 → 页面按类型选择渲染器
+```
 
+能否不看代码，连贯地说出这一段：
+把整个过程分成三个部分：接收与适配、消息状态处理、界面更新。
+使用 `@microsoft/fetch-event-source` 库，把陆续收到的网络数据拼接、解析成完整的 SSE 帧。每收到一帧，`onmessage` 就把它放进异步队列，供上层按顺序读取。
+Query 层调用 Adapter，解析帧里的数据，转换成统一的业务事件，再逐个输出。Manager 持续消费这些事件，通过 Hook 注册的回调交给对应会话的 Pipeline。
+Pipeline 先根据事件标识去重、再对接收时间做单调递增修正、读取最新状态，再交给当前 Processor，按事件名和组件类型分发给对应的 Handler，计算新状态，Handler 负责真正更新消息。
+新状态暂存在 Pipeline 内的待同步状态 pending 中，后续事件继续基于它处理；到了提交时机，Pipeline 将最新状态同步到 Store，页面订阅状态后，先按 `componentType` 选择渲染器，如果是回复消息，再根据文本、图片或文件等内容类型进一步选择组件。
+### 历史消息数据流介绍
+你需要能顺着代码讲完这条链路：
+```
 历史消息
 → TanStack Query 分页缓存
 → 历史数据适配、合并
 → 进入同一套展示模型
 ```
-#### 简略版
-能否不看代码，连贯地说出这一段：
-使用 `@microsoft/fetch-event-source` 库，把陆续收到的网络数据拼接、解析成完整的 SSE 帧。每收到一帧，`onmessage` 就把它放进异步队列，供上层按顺序读取。Query 层调用 Adapter，解析帧里的数据，转换成统一的业务事件，再逐个输出。Manager 持续消费这些事件，通过 Hook 注册的回调交给对应会话的 Pipeline。Pipeline 先去重、读取最新状态，再交给当前 Processor，由它选择对应的 Handler，计算新状态。新状态暂存在 pending 中，后续事件继续基于它处理；到了提交时机，Pipeline 将最新状态同步到 Store，React 订阅到变化后更新页面。
+历史消息走另一条入口，由 TanStack Query 负责分页请求和缓存，再经过历史数据适配，与当前流式消息、本地用户消息合并，最终进入同一套展示模型。因此，页面可以统一展示历史内容和正在生成的内容。
+### 追问
 
-#### 追问
+#### 用户点击发送，前端先做校验是怎么做的
+入口是 [useChatSessionView.ts](/Users/aa/Desktop/musa-app/src/views/chatSession/hooks/useChatSessionView.ts) 中的 `handleSend`，接着调用 `useChatConversationStream` 提供的 `sendMessage`。
+主要检查：
+- 输入是否有效。
+- 会话是否准备完成。
+- 是否正在处理重复提交。
+- Agent 是否已经初始化。
+- 是否满足发送条件。
+通过后，进入 `runSendChatCompletionFlow`。
+这一阶段解决的是：**这次发送是否可以被接受。**
+构造请求，同时先把用户消息显示出来是怎么做的
+#### 完整的 SSE 帧包含哪些内容？
+#### SSE 数据中的 user.content, run.start, turn.start, component.start, component.content, component.end, run.end这些字段，是后端确定的，还是业界约定好的？
+这些名称是本项目后端与前端约定的业务事件，不是 SSE 标准规定的。
+你项目里的 `AssistantSseAdapter`，就是负责把这套后端事件格式转换成前端统一事件模型。
+面试时可以说：
+我们使用 SSE 作为流式传输协议，在 SSE 之上约定了 run、turn、component 等业务事件。SSE 解决事件如何传输，业务协议解决这些事件表示什么，以及前端如何组织和展示执行过程。
+#### 如果ai需要调用工具，流程是怎样的？
+#### ai 有哪些工具调用 ？
+#### 如果ai回复的内容是文档文件，流程是怎样的？
+#### 解释一下接收的数据
+解释一下EventStream/Response中的数据。
+拿你收到的一条回复事件举例：
+```
+id:118
+event:component.content
+data:{"component_type":"reply","group_id":"11908539857567895","id":"260b2494-e9b3-4637-8ac1-6ff21070ce4c","parent_id":"a8d6fbc4-0282-41e3-9223-26f1ab2fdcf3","payload":{"content_delta":"看","type":"text"}}
+```
+分两层理解：
 
-##### 你主要负责哪些内容？
+| 字段                          | 意思                       |
+| --------------------------- | ------------------------ |
+| 外层 `id:118`                 | 这条 SSE 事件的标识             |
+| `event:component.content`   | 事件类型：某个组件有新内容            |
+| `data:…`                    | 本项目传来的 JSON 业务数据         |
+| `component_type:"reply"`    | 正式回复组件                   |
+| JSON 里的 `id`                | **组件 ID**，用来判断这段内容属于哪条回复 |
+| `parent_id`                 | 父节点 ID，这里指向所属的 turn      |
+| `payload.content_delta:"看"` | 这次新增的文本                  |
+| `payload.type:"text"`       | 回复内容是文本                  |
+**外层的事件 ID 和 JSON 中的组件 ID，作用不同。**
+例如后续事件的外层 ID 从 `118` 变成 `119`，但组件 ID 保持不变，意思是：这是另一条事件，但它仍在更新同一个回复组件。
+另外，事件之间用空行分隔。一次网络读取可能拿到半条事件，也可能拿到多条事件，所以要先经过 SSE 解析，才能按事件处理。
 
-##### 完整的 SSE 帧包含哪些内容？
-##### onmessage是什么？
+按照你这份数据，完整顺序如下：
+```
+1       user.content
+        回传用户输入：“你好” + 图片文件引用
+
+2       run.start
+        本次 Agent 执行开始
+
+3       turn.start
+        一个执行轮次开始
+
+4       component.start    reasoning
+5～115  component.content  推理内容增量，共 111 条
+116     component.end      推理组件结束，携带完整内容
+
+117     component.start    reply
+118～161 component.content 正式回复增量，共 44 条
+162     component.end      回复组件结束，携带完整回复
+
+163     component.start    recommend_query
+164     component.end      返回 3 条推荐问题
+
+165     turn.end
+166     run.end
+167     session.idle
+```
+这里有两个很值得注意的现象：
+- **一条 SSE 响应里可以承载多个组件。** 这次包含推理、正式回复、推荐问题。
+- **组件不一定都有增量事件。** 推荐问题直接从 `start` 到 `end`，完整数据在 `end` 时一次性给出。
+因此，前端不能把 SSE 理解为“不断往同一个字符串里加字”。
+
+重点理解 run、turn、component 的关系
+这份数据里的父子关系是：
+```
+run：本次 Agent 执行
+└── turn：执行中的一个轮次
+    ├── reasoning：推理组件
+    ├── reply：正式回复组件
+    └── recommend_query：推荐问题组件
+```
+你可以直接通过 ID 验证：
+- `turn.start.parent_id` 等于 `run.start.run_id`。
+- 三个组件的 `parent_id` 都等于这个 turn 的 `id`。
+- 三个组件有各自不同的组件 ID。
+**这里的 turn 是 Agent 执行协议中的轮次，不能简单等同于用户发了一次消息。** 这份样本恰好只有一个 turn；涉及工具调用的复杂执行可能有更多轮次。
+其他两个 ID 也要分清：
+
+| 标识           | 本次数据中的作用                              |
+| ------------ | ------------------------------------- |
+| `session_id` | 标识所属会话                                |
+| `group_id`   | 本次执行相关消息的分组标识；这份数据中 run、turn、组件使用同一个值 |
+
+
+你这份数据中，不同组件使用的字段并不完全相同：
+为什么要设置为不同？
+
+| 组件                | `component.content` 中的增量 | `component.end` 中的完整结果 |
+| ----------------- | ------------------------ | ---------------------- |
+| `reasoning`       | `payload.delta`          | `payload.full_content` |
+| `reply`           | `payload.content_delta`  | `payload.content`      |
+| `recommend_query` | 本次没有增量                   | `payload.queries`      |
+比如正式回复前两段是：
+```
+收到 "看"   → 页面显示：看
+收到 "到了" → 页面显示：看到了
+```
+前端的基本处理是：
+```
+根据组件 ID 找到原来的消息
+→ 取出这次的增量
+→ 追加到已有内容
+→ 更新页面
+```
+到 `component.end` 时，服务端又给出完整回复，前端用完整结果收尾，**不能把完整回复再追加一次，否则会重复显示。**
+本地代码里，[replyHandler.ts (line 15)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/replyHandler.ts:15) 专门把回复的 `content_delta` 适配成统一的 `delta`，再交给公共逻辑处理。这就是“协议数据适配”的一个具体例子。
+还有一点：**一条增量不一定是一个字，也不能直接等同于一个模型 token。** 你的样本里既有 `"看"`，也有 `"到了"`、`"完整？"`。
+#### 为什么component.end中包含之前输出文本的所有内容？
+因为本项目同时提供了 **流式增量** 和 **结束时的完整结果**：
+- `component.content`：传增量，让前端边接收边展示。
+- `component.end`：传完整内容，作为该组件结束时的最终结果。
+前端处理时，**增量追加，结束时用完整内容覆盖**。
+当前代码就是这样实现的，见 [messageHandlerUtils.ts (line 136)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/messageHandlerUtils.ts:136)：
+```js
+const nextContent =
+  event.eventName === SseEventNameEnum.COMPONENT_END
+    ? extractContentChunk(event) || currentMessage?.content || ''
+    : `${currentMessage?.content ?? ''}${extractContentChunk(event)}`;
+```
+这样即使中间文本增量漏收，只要收到完整的结束事件，最终文本仍能补齐。如果结束事件没带文本，代码会保留之前累积的内容。
+这里的“完整内容”仅指 **同一个 component ID 的内容**，不包含整个 turn 或其他气泡的文本。
+主要好处是：**过程可以实时展示，结束时又有一份确定的完整结果。**
+1. **校准最终文本**  
+    如果前端漏处理某个增量，结束时可以用全文覆盖，前提是最终事件成功收到。
+2. **减少对增量拼接的依赖**  
+    展示过程中需要拼接，但保存最终结果、复制内容或交给后续逻辑时，可以直接使用结束事件里的完整文本。
+3. **方便排查问题**  
+    可以比较“前端累积的文本”和“服务端最终全文”，判断问题发生在生成端，还是前端的事件处理过程中。
+4. **统一交付不同类型的结果**  
+    文本可以边生成边展示；图片通常直接在结束时返回 URL。两者都能通过 `component.end` 表示“该组件的最终结果已就绪”。
+代价是**文本会额外传输一次全文**。另外，完整结束事件只能补齐这个组件的内容，不能替代断线重连或整个会话的恢复机制。
+#### 如果在现在项目的基础上要做消息重试，你会怎么做？
+#### AI的一次回复里面，一定只有一个 user.content, 一个 run，可能有多个 turn，可以有多个 component 吗？
+![[截屏2026-10-06 10.48.43.png|560]]
+#### 如果ai回复的内容是图片，流程是怎样的，和纯文本输出有什么不同？
+#### ai回复图片为什么会有三个气泡框，是怎么做到的？
+前端依据的是 **3 个不同 `id` 的 `reply` 组件**，并不是根据 turn 数量或 `payload.type` 决定气泡数量。
+**遇到新的 `reply` 就拆一个展示组**
+[AssistantGroupBlock.tsx (line 160)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/AssistantGroupBlock.tsx:160) 的核心逻辑：
+```js
+if (isReply) replyCount++;
+const startsNewGroup = isReply && replyCount > 1;
+
+if (startsNewGroup || groups.length === 0) {
+  groups.push({ avatarTimestamp: msg.createdAt, messages: [msg] });
+} else {
+  groups[groups.length - 1].messages.push(msg);
+}
+```
+所以本次 **3 个不同 ID 的 `reply` → 3 个展示组**。之后才根据 `payload.type`，将其中两个渲染为文本气泡，一个渲染为图片卡片。
+#### component_type有哪些值，它们有什么不同？
+**不同 component 不一定都显示为聊天气泡**，还要看 `component_type`：
+- `reply`：显示为用户看到的回复，可以是文本、图片等。
+- `reasoning`、`tool_call`：通常进入工作过程展示区域。
+#### 图片 component 和 文本component 有什么区别？
+在你这份日志中，图片和文本的 **`component_type` 都是 `reply`**。区别在于它们的 `payload` 内容和输出过程。
+
+| 对比项                 | 文本回复                       | 图片回复              |
+| ------------------- | -------------------------- | ----------------- |
+| `component_type`    | `reply`                    | `reply`           |
+| `payload.type`（结束时） | `text`                     | `image`           |
+| 输出过程                | `start → 多次 content → end` | 本次是 `start → end` |
+| 中间事件                | `content_delta`，逐步输出文本     | 本次没有              |
+| 结束事件                | `content`，完整文本             | 图片 URL、缩略图、文件信息   |
+| 前端展示                | 文本气泡，支持流式展示                | 图片卡片              |
+
+#### 在发送消息时如果网络断开，ui会显示吗，会重试请求吗，会重试几次？
+#### 在接收消息过程中，网络中断会发生什么？如何保证消息继续显示？
+#### 网络数据先拼成完整 SSE 帧是怎么做的
+网络每次传来的 chunk 不一定是一条完整事件：一条事件可能分几次到达，一次也可能收到多条事件。
+如果直接对每个 chunk 执行 `JSON.parse`，很容易因为数据只有一半而失败。
+项目使用 `@microsoft/fetch-event-source` 处理这些边界。它持续读取字节，缓存不完整的行，解析 `id:`、`event:`、`data:`等字段，遇到空行才触发一次 `onmessage`，交出完整记录。[库的解析实现](https://github.com/Azure/fetch-event-source/blob/main/src/parse.ts)
+项目的 [onmessage (line 108)](/Users/aa/Desktop/musa-app/src/libs/sseClient/fetchEventSourceAdapter.ts:108) 拿到的已经是这样的对象：
+```js
+{
+  id: '12',
+  event: 'component.content',
+  data: '{"id":"c1", ... }'
+}
+```
+**此时 SSE 格式解析完成，但 `data` 仍然是字符串，尚未变成项目业务事件。**
+#### group_id的作用？
+`group_id` 首次出现在 `run.start` 事件中，此时正式回复还没有开始。
+**1. 从 SSE 数据里取出 `group_id`**
+[assistantSseAdapter.ts (line 159)](/Users/aa/Desktop/musa-app/src/libs/chatStream/protocols/assistantSseAdapter.ts:159)
+```
+const groupId = readStringField(dataRecord, 'group_id');
+```
+随后把它放进转换后的 `run.start`、`turn.start` 和组件事件中，供后续处理使用。
+**2. 给本地用户消息补充分组**
+[runHandler.ts (line 78)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/runHandler.ts:78)
+```
+localUserMessages: state.localUserMessages.map((message) =>
+  !message.groupId && event.groupId
+    ? { ...message, groupId: event.groupId }
+    : message
+)
+```
+这段发生在处理 `run.start` 时：
+```
+用户点击发送
+→ 前端先显示用户消息，此时没有 groupId
+→ 收到 run.start，其中包含后端分配的 group_id
+→ 给尚未归组的本地用户消息补上 groupId
+```
+这样用户问题就能和后续回复关联起来。
+**3. 筛选工作台要展示的消息**
+[useActiveWorkbenchMessages.ts (line 90)](/Users/aa/Desktop/musa-app/src/views/chatSession/hooks/useActiveWorkbenchMessages.ts:90)
+```
+const focused = allWorkbenchMessages.filter(
+  (m) => m.groupId === effectiveListFocusGroupId
+);
+```
+例如用户查看第二组回答的执行过程，就只取第二组的消息，避免混入其他组的工具调用和执行结果。
+**4. 合并历史数据时，避免重复显示用户消息**
+[streamPipelineUtils.ts (line 78)](/Users/aa/Desktop/musa-app/src/libs/chatStream/pipeline/streamPipelineUtils.ts:78)
+```
+if (message.groupId && historyUserGroupIds.has(message.groupId)) {
+  return false;
+}
+```
+这段在过滤“需要保留的本地用户消息”：
+
+> 如果历史数据已经有这个组的用户消息，就不再额外保留本地那条，避免页面显示两次。
+
+注意，这属于**历史数据与本地消息的归并**，不是 SSE 单条事件去重。
+
+**5. 重试时，找到对应的用户问题**
+[ChatSessionContent.tsx (line 342)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/ChatSessionContent.tsx:342)
+```
+onRetry: async (groupId: string) => {
+  const userMsgForGroup = messages.findLast(
+    (m) => m.role === MessageRoleEnum.USER && m.groupId === groupId
+  );
+  return onRetryMessage(groupId, userMsgForGroup?.content);
+}
+```
+点某组回答的“重试”时，用 `groupId` 找回这组原来的用户输入，再交给重试逻辑。
+**6. 点赞点踩也根据 group_id**
+#### onmessage是什么？
 `onmessage` 是**项目定义、传给 `fetch-event-source` 库的回调函数**：
 ```js
 fetchEventSource(config.url, {
@@ -64,7 +371,7 @@ fetchEventSource(config.url, {
 });
 ```
 **项目负责定义收到消息后做什么，库负责在收到并解析消息后调用它。** `event` 参数也是库传进来的。
-##### 为什么中间要放异步队列
+#### 为什么中间要放异步队列
 因为上下两层接收数据的方式不同。
 底层(项目 SSE 客户端的适配实现)是回调方式，把 `onmessage` 函数传给 `fetchEventSource`，由它在收到完整 SSE 帧时调用。：
 ```js
@@ -108,7 +415,7 @@ push(item) {
 - 数据连续到达时，可以先缓存在内存里。
 - 缓存的帧按先进先出的顺序取出。
 这里的队列是内存缓冲。它本身不提供持久化，也没有让服务端减速的背压控制；消费长期跟不上时，缓冲可能增长。
-##### 为什么上层希望用循环方式？
+#### 为什么上层希望用循环方式？
 上层希望用循环，是因为**业务处理通常需要“处理完这一帧，再处理下一帧”**，而 `for await...of` 很适合表达这种连续的异步流程。
 如果直接在回调里处理：
 ```js
@@ -119,7 +426,149 @@ onmessage: async (frame) => {
 **这个库不会等待回调返回的 Promise**。A 还没处理完，B 就可能到达并开始处理，形成多个处理流程交错执行。要保证顺序，就得自己维护队列或 Promise 链。
 
 
-##### Manager是什么？Manager 的作用是什么？
+#### `onmessage` 把帧放进异步队列是怎么做的？
+SSE 传输适配层[fetchEventSourceAdapter.ts (line 108)](/Users/aa/Desktop/musa-app/src/libs/sseClient/fetchEventSourceAdapter.ts:108)中的`streamSseWithFetchEventSource()` 内注册的 `onmessage` 回调接收底层库解析好的完整 SSE 消息；把消息整理成原始帧并放入异步队列，供后续程序按顺序读取。
+```js
+onmessage: (event) => {
+  const frame = buildRawFrame(
+    event.event ?? 'message',
+    event.data ?? '',
+    event.id,
+    event.retry
+  );
+  queue.push(frame);
+}
+```
+同一个函数通过 `yield* queue` 把帧向上输出。
+
+[AsyncIterableQueue:12 (line 12)](/Users/aa/Desktop/musa-app/src/libs/sseClient/asyncIterableQueue.ts:12) 负责连接“回调推送”和“异步迭代”：
+- 消费者正在等数据：`push()` 直接 resolve 等待中的 Promise。
+- 消费者还没来取：先放进 `buffer`。
+- 消费者取下一条：用 `shift()` 按到达顺序取出。
+- 队列为空：继续 `await`，等下一条到达。
+因此，不需要轮询，也不需要等整个响应结束。
+#### `yield` 和 `for await` 怎么把这些层串起来
+普通函数：
+```
+function getResult() {
+  return result;
+}
+```
+通常返回一次结果，函数就结束。
+异步生成器：
+```
+async function* getEvents() {
+  yield eventA;
+  yield eventB;
+}
+```
+可以分多次交出结果。执行到 `yield` 时，暂停这层生成器；消费者取下一条时，再继续。
+三个语法在这里各有一个作用：
+
+|语法|含义|
+|---|---|
+|`yield item`|向消费者交出一条数据|
+|`yield* otherGenerator`|把另一个生成器的输出逐条转交出去|
+|`for await (... of generator)`|持续取下一条；需要等待时就等待|
+
+底层 SSE 函数执行：
+[libs/sseClient/fetchEventSourceAdapter.ts (line 55)](/Users/aa/Desktop/musa-app/src/libs/sseClient/fetchEventSourceAdapter.ts:55)
+```
+yield* queue;
+```
+HTTP 层执行：
+[libs/httpClient/client.ts (line 341)](/Users/aa/Desktop/musa-app/src/libs/httpClient/client.ts:341)
+```
+yield* streamSseWithFetchEventSource(config);
+```
+Service 层执行：
+[services/chat/defaultService.ts (line 10)](/Users/aa/Desktop/musa-app/src/services/chat/defaultService.ts:10)
+```
+yield* http.streamSse(...);
+```
+所以这些层虽然都有 generator，但**没有每层都攒一份完整结果**，只是逐条向外传递。
+到了 [chatQueries.ts (line 55)](/Users/aa/Desktop/musa-app/src/queries/chatQueries.ts:55)，才发生业务转换：
+```
+for await (const frame of chatService.completions(...)) {
+  const events = getCurrentProtocolAdapter().decodeFrame(frame);
+
+  for (const event of events) {
+    yield event;
+  }
+}
+```
+这段可以直接读成：等一条原始帧，翻译成业务事件，把事件逐个交出去，然后再等下一条帧。
+这里虽然位于 `queries` 目录，但这段流的驱动机制是异步生成器，并不是每个 token 都经过一次 TanStack Query 请求。
+#### 向上传数据为什么需要 http 层和 service 层？
+**单看“向上传数据”，确实不需要 HTTP 层和 Service 层。** 它们的存在主要是为了组织请求职责；返回时通过 `yield*` 把结果交回调用者。
+同一次调用有两个方向：
+```
+调用时：
+Query → Service → HTTP → SSE 函数
+
+数据返回时：
+Query ← Service ← HTTP ← SSE 函数
+```
+这两个中间层各自承担了请求侧的工作：
+
+|层|请求时负责什么|收到帧后做什么|
+|---|---|---|
+|Service|选择聊天接口、携带 sessionId、构造聊天重连请求体|原样转交|
+|HTTP|鉴权、公共请求头、URL、凭证刷新、重连策略|原样转交|
+|SSE 函数|建立连接、接收帧、管理队列|逐条输出帧|
+
+返回时经过它们，是因为它们需要把底层结果暴露给自己的调用者。
+#### 事件去重和内容归并是两回事。
+事件标识用于识别重复事件；组件 ID 用于把多条不同增量归到同一条消息。不能按组件 ID 去重，否则同一组件的后续增量都会被丢掉。外层事件 ID 也不能假设在所有请求中全局唯一。
+#### Adapter 怎样把原始帧翻译成业务事件
+中间的 `http.streamSse()` 和 `chatService.completions()` 用 `yield*` 透传原始帧。真正的业务转换发生在 [chatQueries.ts (line 55)](/Users/aa/Desktop/musa-app/src/queries/chatQueries.ts:55)：
+`chatQueries` 是调用方，`AssistantSseAdapter` 是它调用的协议转换工具。两者分工如下：
+- `chatQueries` 负责从 Service 逐条读取原始帧，调用适配器，再把转换后的业务事件向外输出。
+- `AssistantSseAdapter` 负责转换传入的这一帧，并返回业务事件数组。
+当前[AssistantSseAdapter (line 126)](/Users/aa/Desktop/musa-app/src/libs/chatStream/protocols/assistantSseAdapter.ts:126)  会：
+- 对 `frame.data` 执行 `JSON.parse`。
+- 确认事件名称，例如 `component.content`
+- 提取 `runId`、`turnId`、`componentId` 等业务字段。
+- 将 `delta`、`content` 等整理进 `payload`。
+- 生成用于去重的 `eventId`，补上 `receivedAt`。
+- 提取并统一字段，例如 `component_type → componentType`。
+前面的示例会转换成下面这样的业务事件，省略可选字段：
+```js
+{
+  eventId: '12:component.content:c1',
+  eventName: 'component.content',
+  receivedAt: 1720000000000,
+  componentId: 'c1',
+  componentType: 'reply',
+  turnId: 't1',
+  groupId: 'g1',
+  payload: {
+    content_delta: '你好'
+  }
+}
+```
+`decodeFrame()` 接口返回数组，允许一帧产生多个事件；当前 Adapter 的各分支通常返回一个事件。
+几个 ID 的职责也不同：
+
+| 字段               | 主要用途                       |
+| ---------------- | -------------------------- |
+| `eventId`        | 判断这个事件是否已经处理过              |
+| `componentId`    | 找到这次事件要更新的内容组件             |
+| `turnId`、`runId` | 标识所属的执行阶段或运行               |
+| `groupId`        | 把相关用户消息和助手内容归到同一组          |
+| `conversationId` | 前端按哪个会话保存和展示消息             |
+| `sessionId`      | 请求服务端及 Manager 管理活跃流时使用的标识 |
+| `parentId`       | 将特定子消息关联到父消息               |
+
+例如，三次文字追加可以有不同的 `eventId`，但共享同一个 `componentId`：
+```
+事件 12 → 更新 c1
+事件 13 → 更新 c1
+事件 14 → 更新 c1
+```
+它们共同更新一条消息，而不是创建三条消息。
+**适配器负责统一数据格式，还没有把多个文字片段拼成完整回复。**
+#### Manager是什么？Manager 的作用是什么？
 这里的 Manager 指项目中的 `ChatStreamManager`。
 Manager 持续消费事件流，通过回调将事件交给上层处理，并管理聊天事件流的生命周期，包括启动登记、状态维护、结束清理和主动停止。
 它主要负责：
@@ -152,7 +601,54 @@ chatStreamManager.startStream({
 Manager 只需要知道“收到事件后调用这个函数”。Hook 提供的函数记住了 `conversationId`，因此能把事件交给正确会话的处理流程。
 三者的分工是：**Manager 管流的运行，Hook 连接流与会话，Pipeline 把事件转换成消息状态。** 代码中的 Pipeline 按 `conversationId` 隔离状态，并不意味着每个会话都创建一个 Pipeline 实例。
 对应实现：[Manager (line 23)](/Users/aa/Desktop/musa-app/src/libs/chatStreamManager/chatStreamManager.ts:23)、[Hook 注册回调 (line 226)](/Users/aa/Desktop/musa-app/src/views/chatSession/hooks/useChatConversationStream.ts:226)、[Pipeline 处理事件 (line 411)](/Users/aa/Desktop/musa-app/src/libs/chatStream/pipeline/streamPipeline.ts:411)。
-##### Manager是怎么管理流声明周期的？
+#### `ChatStreamManager`的作用？
+1. **登记流**：用 `sessionId` 记录正在运行的流，避免同一会话重复启动。
+2. **消费事件**：从 `chatQueries` 返回的生成器中逐条读取事件：
+```js
+    for await (const event of generator) {
+      onEvent(event);
+    }
+```
+3. **维护状态**：将流标记为 `streaming`、`done` 或 `error`。
+4. **停止和清理**：停止时请求结束生成器；结束后移除活跃流记录。
+#### Manager、Pipeline、hook 三者的关系是什么？
+[ChatStreamManager](/Users/aa/Desktop/musa-app/src/libs/chatStreamManager/chatStreamManager.ts)
+页面上使用了hook，Manager 方法里调用了 Hook 传进来的回调，回调里面再调用 Pipeline。
+**Manager 负责管理和消费事件流，Pipeline 负责根据事件更新消息状态。页面 Hook 用回调把两者连接起来。**
+```
+chatQueries 产出事件
+  ↓
+Manager 逐条读取
+  ↓
+调用 Hook 传入的 onEvent(event)
+  ↓
+Pipeline 去重、调整时间、读取最新状态
+  ↓
+调用 Processor 计算新状态
+  ↓
+暂存到 pending，再合并提交到 Store
+```
+连接代码在页面 Hook 中[useChatConversationStream.ts (line 226)](/Users/aa/Desktop/musa-app/src/views/chatSession/hooks/useChatConversationStream.ts:226)：
+```js
+chatStreamManager.startStream({
+  sessionId,
+  generator,
+  onEvent: (event) => {
+    streamPipeline.pushStreamEvent(conversationId, event);
+  }
+});
+```
+Manager 内部只需要：
+```js
+for await (const event of generator) {
+  onEvent(event);
+}
+```
+所以两者的关系是：
+- **数据流上**：Manager 是上游，Pipeline 是下游。
+- **代码依赖上**：Manager 不直接依赖 Pipeline，只依赖传入的回调。
+- **职责上**：Manager 管“流如何持续运行”，Pipeline 管“事件如何改变消息状态”。
+#### Manager是怎么管理流声明周期的？
 `ChatStreamManager` 通过 **一个保存活跃流的 Map，加上启动、消费、结束、停止四个阶段**来管理流的生命周期。
 核心结构在 [chatStreamManager.ts (line 23)](/Users/aa/Desktop/musa-app/src/libs/chatStreamManager/chatStreamManager.ts:23)：
 ```js
@@ -211,7 +707,7 @@ startStream
 ```
 其中 `generator.return()` 是请求生成器提前结束；底层网络连接如何关闭，还取决于生成器及 SSE 客户端的实现。
 
-##### 为什么需要管理流声明周期？
+#### 为什么需要管理流声明周期？
 因为一条流会持续运行一段时间，期间可能**正常结束、发生异常，或者被用户主动停止**。需要统一管理这些情况，才能保证消息和页面状态正确。
 结合当前代码，主要解决四个问题：
 - **避免重复消费**：同一个 `sessionId` 已有活跃流时，不再重复启动，避免重复处理消息。
@@ -220,7 +716,7 @@ startStream
 - **正确收尾**：结束后移除活跃记录，并区分主动停止与正常结束，避免停止后的状态又被异步收尾覆盖。
 例如，用户点击“停止”后，消费循环可能稍后才退出。Manager 用 `aborted` 标记记住“这是主动停止”，防止循环退出时又把状态写成 `done`。
 **持续消费解决“事件怎么接收”，生命周期管理解决“什么时候开始、现在是否运行、怎么停止、结束后怎么清理”。**
-##### manager管理流声明周期，和pipeline的作用有什么区别？
+#### manager 管理流声明周期，和 pipeline 的作用有什么区别？
 核心区别是：**Manager 管“流是否还在运行”，Pipeline 管“事件如何改变消息内容和状态”。**
 
 |对比|Manager|Pipeline|
@@ -247,7 +743,7 @@ Manager 收到“好”的事件
 所以两者都可能涉及“结束”，但层次不同：
 - **Manager 的结束**：这条事件流已停止运行。
 - **Pipeline 的结束**：对应消息的生成状态需要完成收尾。
-##### 前端对 Manager 的`streaming / done / error` 状态，有什么不同的处理吗？
+#### 前端对 Manager 的`streaming / done / error` 状态，有什么不同的处理吗？
 有。**当前前端大部分逻辑只区分“是否正在 streaming”，少量逻辑会单独处理 `done` 和 `error`。**
 
 |Manager 状态|前端的实际处理|
@@ -267,7 +763,7 @@ const isStreaming = streamStatus === 'streaming';
 - **`error`**：[消息对账 Hook (line 50)](/Users/aa/Desktop/musa-app/src/views/chatSession/hooks/useCompletionReconcile.ts:50)在会话转为空闲、流已结束等条件满足时，将它作为连接异常信号，决定是否重新拉取消息。
 另外，**Manager 的 `error` 不直接决定聊天中的错误提示**。页面错误文案读取的是 Pipeline 对应的 `streamState.runStatus` 和 `errorMessage`，见 [useChatSessionView.ts (line 192)](/Users/aa/Desktop/musa-app/src/views/chatSession/hooks/useChatSessionView.ts:192)。所以“流异常结束”和“页面显示什么错误”是两层处理。
 
-##### Manager 中 Map 的作用？
+#### Manager 中 Map 的作用？
 **Manager 的 Map 管理当前前端运行实例中所有活跃的会话事件流。每条记录代表一个会话正在运行的流。**
 
 ```
@@ -285,7 +781,7 @@ Map {
 |`useStreamStatusStore`|`streaming / done / error`|`done / error` 保留，直到清理或覆盖|
 
 所以，**Map 保存的是“活跃流本身及其管理信息”，具体流状态保存在 Store 中**。Map 里没有某个会话，表示 Manager 当前没有管理该会话的活跃流。
-##### 为什么要把具体流状态保存在 Store 中？
+#### 为什么要把具体流状态保存在 Store 中？
 因为 **Manager 需要操作流，React 页面需要订阅流的状态变化**，两者需求不同。
 - **Manager 的 Map 用于内部管理**：保存生成器，执行消费和停止。普通 Map 变化不会自动触发 React 更新。
 - **Zustand Store 用于状态订阅**：写入 `streaming / done / error` 后，相关组件和 Hook 能收到变化，更新界面或触发后续操作。
@@ -304,7 +800,7 @@ Manager 消费结束
 ```
 所以，**Map 负责让 Manager 管得住流，Store 负责让前端其他部分感知流的状态。**
 
-##### 那为什么要把aborted写在map中？
+#### 那为什么要把aborted写在map中？
 因为 **`aborted` 是 Manager 内部用于协调停止和异步收尾的标记**，需要与对应的流放在一起。
 **停止逻辑和消费循环共享同一个 `entry` 对象**；Map 用来按 `sessionId` 找到它。即使从 Map 删除记录，消费循环仍能读取该对象上的 `aborted`。
 当前放在 Manager，是职责划分的选择：生成器和中止标记用于内部控制；Store 保存需要被 UI 和其他模块订阅的状态。并不是 Store 做不到。
@@ -325,7 +821,7 @@ stopStream()
 - `aborted`：给 Manager 内部判断如何收尾。
 - `streaming / done / error`：给前端其他部分订阅和使用。
 
-##### manager通过map管理当前所有活跃的会话事件流，起到了什么作用？
+#### manager 通过 map 管理当前所有活跃的会话事件流，起到了什么作用？
 它让 Manager 能够**按 `sessionId` 找到并统一管理每条活跃流**，具体起到这些作用：
 - **隔离多个会话**：不同会话各自保存生成器和中止标记，分别消费、分别停止。
 - **防止重复启动**：检查 Map 中是否已有该会话，保证同一会话只有一条受管理的活跃流。
@@ -339,8 +835,7 @@ stopStream()
 - **及时感知完成**：即使当前看着 B，也能知道 A 何时结束，触发积分刷新等操作。
 - **减少恢复工作**：返回 A 时，如果原来的订阅还在，就不必重新订阅并补齐离开期间的事件。
 原设计文档中“不同渠道切换后续看”的基础机制保留着；“同一渠道不同会话之间任意切换续看”，当前代码没有完整支持
-
-##### onEnd 指的是什么？
+#### onEnd 指的是什么？
 `onEnd` 是**启动流时由上层传入的可选回调，用于在流消费结束后执行收尾操作**。
 Manager 中的调用位置是：
 ```
@@ -367,7 +862,7 @@ onEnd: () => {
 }
 ```
 也就是通知 Pipeline 进行 completion 收尾，并调用通知权限提示逻辑。
-##### 为什么 Manager 是一个类？
+#### 为什么 Manager 是一个类？
 **因为 Manager 需要把“持有的数据”和“操作这些数据的方法”放在一起，类适合表达这种结构。**
 当前它包含：
 ```js
@@ -395,8 +890,8 @@ function createChatStreamManager() {
   };
 }
 ```
-##### Manager 这里为什么需要 hook？
-##### store 指的是什么？
+#### Manager 这里为什么需要 hook？
+#### store 指的是什么？
 **Store 可以理解为“状态仓库”，用于集中保存数据，并提供读取、修改和订阅这些数据的方式。**
 以项目中的 `useStreamStatusStore` 为例：
 ```js
@@ -421,76 +916,450 @@ Store：保存状态，并通知订阅方
 ```
 所以，Store 不只是一个普通变量；这里的 Zustand Store 还提供了**更新和订阅机制**。它保存在前端内存中，并不会自动保存到数据库或浏览器本地存储。
 
-##### Pipeline 的作用是什么？
-##### Processor 的作用是什么？
-##### Handler的作用是什么？
+#### Pipeline 的作用是什么？
+`StreamPipeline` 接收业务事件和历史消息，协调消息处理、状态合并与同步，向页面提供可展示的消息状态。
 
+对于 SSE 业务事件，Pipeline 主要完成：去重、整理时间、读取状态、调用 Processor、暂存结果，再同步到 Store。
+入口是 [streamPipeline.ts 中的 `pushStreamEvent()` (line 404)](/Users/aa/Desktop/musa-app/src/libs/chatStream/pipeline/streamPipeline.ts:404)。
+按实际执行顺序：
 
-#### 详细版
-我把整个过程分成三个部分：接收与适配、消息状态处理、界面更新。
+| 步骤              | Pipeline 做什么                                               | 目的                                            |
+| --------------- | ---------------------------------------------------------- | --------------------------------------------- |
+| 1. 事件去重         | 检查当前会话是否已经处理过 `eventId`，重复则跳过                              | 防止文字重复追加等问题。例如同一个“好”被重复投递，不应该变成“你好好”。         |
+| 2. 调整时间         | 保证事件的 `receivedAt` 严格递增                                    | 避免大量事件同毫秒到达时，消息排序失去时间区分。它保留接收顺序，不能用于恢复任意业务乱序。 |
+| 3. 读取最新状态       | 优先读取尚未提交的 pending 状态，没有才读取 Store                           | 保证本次处理接着上一次结果继续                               |
+| 4. 调用 Processor | 传入“当前状态 + 事件”，取得新状态                                        | 由具体 Handler 执行内容追加、状态变更等业务规则                  |
+| 5. 暂存新状态        | 将结果保存到 `pendingStateByConversation`                        | 供下一条事件继续使用                                    |
+| 6. 安排提交         | 通常通过 `requestAnimationFrame` 合并提交                          | 减少频繁更新 Store                                  |
+| 7. 整理展示并同步      | 构建展示消息，处理历史/实时消息的展示关系，拆分对话区和工作台消息，再通过 `stateSync` 写入 Store | 让页面获得可直接使用的消息列表                               |
 
-首先，底层 SSE 客户端接收到的是包含事件名、事件 ID 和数据的原始帧。协议适配层会解析数据，把后端的 `run.start`、`component.content` 等事件转换成前端统一的事件结构，提取组件 ID、父组件 ID、分组 ID 和内容。这样后面的业务处理就不需要反复理解后端字段。
-
-接下来，事件进入 Pipeline。Pipeline 先根据事件标识去重，再对接收时间做单调递增修正，避免多个事件在同一毫秒到达时展示顺序不稳定。然后交给 Processor，按事件名和组件类型分发给对应的 Handler。
-
-Handler 负责真正更新消息。例如，文本增量会根据组件 ID 找到原来的消息并追加内容；结束事件会更新最终内容和完成状态；工具子消息会根据父子关系归到工具消息下面。
-
-这些事件不会每来一条就立即同步到页面，而是先连续更新 Pipeline 内的待同步状态，再通过 `requestAnimationFrame` 合并同一帧内的同步操作，把最新状态写入 Zustand。页面订阅状态后，先按 `componentType` 选择渲染器，如果是回复消息，再根据文本、图片或文件等内容类型进一步选择组件。
-
-历史消息走另一条入口，由 TanStack Query 负责分页请求和缓存，再经过历史数据适配，与当前流式消息、本地用户消息合并，最终进入同一套展示模型。因此，页面可以统一展示历史内容和正在生成的内容。
-![[截屏2026-10-03 16.52.10.png]]
-
-| 名词                  | 在这里是什么                                     |
-| ------------------- | ------------------------------------------ |
-| chunk，网络数据块         | 网络这一次交给程序的一段字节，不保证完整                       |
-| SSE 帧               | 按 SSE 格式解析出来的一条记录，包含 `event`、`data`、`id` 等 |
-| 业务事件                | 项目理解的对象，例如“组件 c1 新增一段回复”                   |
-| 消息                  | 页面上的一条内容，可能由很多业务事件共同生成                     |
-| Adapter             | 把 SSE 帧翻译成统一业务事件                           |
-| Pipeline            | 管理事件去重、状态处理和状态提交的入口                        |
-| Processor / Handler | 根据事件类型，执行具体的状态更新规则                         |
-| Store               | 保存状态，并通知订阅这些状态的页面                          |
-
-### 每一层职责
-
-| 层                   | 接收什么         | 主要职责                          | 交出什么                |
-| ------------------- | ------------ | ----------------------------- | ------------------- |
-| SSE 解析              | 网络字节块        | 拼接、分割完整记录                     | SSE 帧               |
-| 异步队列                | SSE 帧        | 暂存帧，让消费者按顺序异步读取               | SSE 帧               |
-| Adapter             | SSE 帧        | 解析并统一业务字段                     | 业务事件                |
-| Manager             | 业务事件生成器      | 持续消费事件，管理流生命周期                | 调用 `onEvent(event)` |
-| Pipeline            | 会话 ID + 业务事件 | 去重、读取最新状态、调用 Processor、安排提交   | 最新的会话状态和展示消息        |
-| Processor / Handler | 当前状态 + 事件    | Processor 选择处理规则，Handler 执行规则 | 新状态                 |
-| Store               | 提交的状态和消息     | 保存数据，通知订阅者                    | 可供页面订阅的数据           |
-| UI                  | 订阅的数据        | 根据内容和状态渲染                     | 用户看到的页面             |
-
-其中 **Pipeline 调用 Processor / Handler**，它们属于包含关系：
+可以这样理解：
 ```
-Pipeline
-  ├─ 检查是否重复
-  ├─ 读取最新状态
-  ├─ 调用 Processor
-  │    └─ 选择 Handler，计算新状态
-  └─ 暂存结果，安排提交
-```
-再把代码中的连接位置补进去：
-- **HTTP / Service**：负责请求配置、鉴权、重连等，并向上传递原始帧。
-- **Query**：逐帧调用 Adapter，再逐个 `yield` 业务事件。
-- **页面 Hook**：注册回调，把 Manager 的事件交给正确会话的 Pipeline。
-
-### 分层介绍
-
-```
-Hook       编排发送流程、处理业务事件
+业务事件
   ↓
-Query      调用 Service，把 SSE 帧转换成业务事件
+Pipeline：去重、整理时间、读取最新状态
   ↓
-Service    封装聊天接口的地址和请求方式
+Processor / Handler：计算新状态
   ↓
-HTTP 层    负责实际网络通信
+返回 Pipeline：暂存结果
+  ↓
+到提交时机：整理展示消息、同步 Store
+  ↓
+页面更新
 ```
-**调用方向向下，返回的数据向上传递**：HTTP 收到数据 → Service 输出 SSE 帧 → Query 解码并输出业务事件 → Hook 处理事件。
+**文字如何追加、工具结果如何合并，主要由 Processor 调用 Handler 完成；Pipeline 负责组织整个过程。**
+此外，Pipeline 还提供其他入口：添加本地用户消息 `addUserMessage()`、合并历史记录 `applyHistory()`、设置错误 `applyError()`、流结束收尾以及清空会话。
 
+#### Pipeline 事件去重是怎么做的？
+每个会话保存一份已经处理过的事件 ID。
+Pipeline 用这个结构记录：
+```js
+private readonly processedEventIds = new Map<string, Set<string>>();
+```
+key 是 `conversationId`，**`channelId` 是前端的频道标识**，例如：`"muse"`、`"telegram"`、`"wechat"`。
+可以理解为：
+```
+会话 A → Set {事件 ID 1, 事件 ID 2}
+会话 B → Set {事件 ID 3}
+```
+每次事件到达，执行：
+```js
+let processed = this.processedEventIds.get(conversationId);
+
+// 该会话还没有登记集合，就创建一个
+if (!processed) {
+  processed = new Set();
+  this.processedEventIds.set(conversationId, processed);
+}
+
+// 相同 eventId 已登记，直接跳过
+if (processed.has(event.eventId)) {
+  return;
+}
+
+// 首次出现，登记后继续处理
+processed.add(event.eventId);
+```
+启动新的消费流时，Hook 会调用 `resetCompletionStreamEventDedup()` 清除该会话之前的去重记录。
+#### Pipeline 整理时间是怎么做的？
+让每条被接受的事件时间严格递增。
+这一步由 [ensureMonotonicReceivedAt() (line 396)](/Users/aa/Desktop/musa-app/src/libs/chatStream/pipeline/streamPipeline.ts:396) 完成：
+```js
+const lastTs = this.lastMonotonicReceivedAt.get(conversationId) ?? 0;
+
+const monotonicTs = Math.max(event.receivedAt, lastTs + 1);
+
+this.lastMonotonicReceivedAt.set(conversationId, monotonicTs);
+
+if (monotonicTs === event.receivedAt) return event;
+
+return { ...event, receivedAt: monotonicTs };
+```
+核心公式是：
+```
+调整后的时间 = Math.max(本次接收时间, 上次调整后的时间 + 1);
+```
+单位是毫秒。例如同一会话连续收到：
+
+|事件|原始 `receivedAt`|调整后|
+|---|---|---|
+|A|1000|1000|
+|B|1000|1001|
+|C|1000|1002|
+|D|1010|1010|
+
+A、B、C 可能在同一毫秒内到达，调整后就有了严格递增的时间。D 本身已经更晚，直接保留。
+这些时间会用于消息创建时间等处理，帮助消息排序体现事件到达顺序。
+
+#### Pipeline 中 eventId 为什么要进行去重 ？
+1. 断线重连后，服务端重放旧事件
+2. 服务端或前端逻辑重复投递同一事件
+#### eventId 是怎么组成的？
+`eventId` 是前端的 `AssistantSseAdapter` 生成的，其中用到的原始 SSE 帧 `id` 通常由服务端提供。
+例如服务端发送：
+```
+id: 12
+event: component.content
+data: {"id":"c1","component_type":"text","delta":"你好"}
+```
+底层 SSE 客户端解析后得到：
+```
+{
+  id: '12',                  // SSE 帧 ID
+  event: 'component.content',
+  data: '{"id":"c1", ...}'    // data 内的 id 是业务标识
+}
+```
+随后，[AssistantSseAdapter.ts (line 137)](/Users/aa/Desktop/musa-app/src/libs/chatStream/protocols/assistantSseAdapter.ts:137) 将它们组合：
+```
+const frameKey = frame.id ?? `${receivedAt}`;
+
+const dataUniqueId =
+  readStringField(dataRecord, 'id') ||
+  readStringField(dataRecord, 'run_id') ||
+  (typeof dataRecord.timestamp === 'number'
+    ? String(dataRecord.timestamp)
+    : '');
+
+const eventId = dataUniqueId
+  ? `${frameKey}:${eventName}:${dataUniqueId}`
+  : `${frameKey}:${eventName}`;
+```
+这个例子的结果就是：
+```
+eventId = '12:component.content:c1';
+```
+之后该 `eventId` 随业务事件传到 Pipeline，用于去重。**如果服务端没有提供帧 `id`，Adapter 会用前端接收时间作为第一部分。**
+#### 整理时间 receivedAt 的作用是什么？
+当某个事件让前端创建一条新消息时，就把这个事件调整后的接收时间，记录为消息的创建时间。
+实际代码用这一句统一处理两种情况：
+[messageHandlerUtils.ts 第 152 行 (line 152)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/messageHandlerUtils.ts:152)
+```js
+createdAt: currentMessage?.createdAt ?? event.receivedAt
+```
+即：**已有创建时间就保留；没有，就用本次事件的接收时间。**
+
+#### pipeline 中的 pending 是什么？
+`pending` 指“已经计算出来、等待提交到 Store 的状态”
+**pending 使用一个内存中的 `Map` 保存数据：key 是 `conversationId`，value 是这个会话最新的完整处理状态。**
+在 [streamPipeline.ts (line 37)](/Users/aa/Desktop/musa-app/src/libs/chatStream/pipeline/streamPipeline.ts:37) 中定义：
+```js
+private readonly pendingStateByConversation =
+  new Map<string, IPipelineSessionState>();
+```
+可以理解成：
+```
+Map
+├─ 会话 A → A 的最新状态
+└─ 会话 B → B 的最新状态
+```
+**每处理一条事件，就更新对应会话的值：**
+```js
+const nextState = processor.processStreamEvent(
+  this.getCurrentState(conversationId),
+  adjustedEvent
+);
+
+this.pendingStateByConversation.set(conversationId, nextState);
+```
+同一个 key 再次调用 `set()`，会替换之前的值。例如：
+```
+收到“你” → Map.set(会话A, 内容为“你”的状态)
+收到“好” → Map.set(会话A, 内容为“你好”的状态)
+收到“！” → Map.set(会话A, 内容为“你好！”的状态)
+```
+因此，**它只保留每个会话最新的一份状态，不会把每次中间结果都排队存起来。** 后一次结果已经包含前一次的累积内容。
+提交时，Pipeline 取出状态，同步到 Store，再删除这条 pending 记录：
+```js
+const nextState = this.pendingStateByConversation.get(conversationId);
+
+// 同步状态及展示消息
+this.syncSplitState(conversationId, nextState);
+
+// 删除已提交的暂存记录
+this.pendingStateByConversation.delete(conversationId);
+```
+它保存在当前运行环境的内存中，不会自动写入数据库或 `localStorage`。
+
+#### Pipeline 读取最新状态是什么？
+**“读取最新状态”就是：处理下一条事件前，先拿到这个会话截至上一条事件处理后的结果。**
+代码在 [streamPipeline.ts (line 85)](/Users/aa/Desktop/musa-app/src/libs/chatStream/pipeline/streamPipeline.ts:85)：
+```js
+private getCurrentState(conversationId: string): IPipelineSessionState {
+  return this.pendingStateByConversation.get(conversationId)
+    ?? this.stateSync.getState(conversationId);
+}
+```
+它按照这个优先级读取：
+1. **先读 pending 状态**：已经计算出来，但还没有同步到 Store 的最新结果。
+2. **没有 pending 才读 Store**：读取已经提交的状态；如果会话还没有状态，当前实现会提供初始空状态。
+为什么要优先读取 pending？因为 **Pipeline 逐条处理事件，但会合并提交 Store 更新**。
+读取出来的状态随后交给 Processor：
+```js
+const nextState = processor.processStreamEvent(
+  this.getCurrentState(conversationId),
+  adjustedEvent
+);
+```
+#### 为什么存在数据保存在pending，但还没有提交到store的情况？
+因为 Pipeline 把“计算新状态”和“更新 Store”安排在两个时机执行，以减少频繁更新页面。
+事件到达时，立即计算并暂存：
+```js
+const nextState = processor.processStreamEvent(currentState, event);
+
+this.pendingStateByConversation.set(conversationId, nextState);
+this.scheduleFlush();
+```
+但 `scheduleFlush()` 通常不会马上提交，而是预约浏览器下一次绘制前的回调：
+```js
+requestAnimationFrame(() => this.flushPending());
+```
+**从“暂存完成”到“这个回调执行”之间，就会出现 pending 已更新、Store 尚未更新的情况。**
+这样，两个事件都被处理了，但只提交一次 Store 更新，减少订阅它的 React 组件被频繁触发更新。
+**这是代码主动做的批量提交机制，不是 Store 写入速度慢。**
+#### Pipeline 是怎么按帧把最新状态同步到 Zustand 的？
+Handler 返回新状态后，Pipeline 先保存到：
+```
+pendingStateByConversation
+```
+然后通过 `requestAnimationFrame` 安排同步。
+假设同一帧里来了三个增量：
+```
+“你” → “好” → “！”
+```
+内部仍然逐个处理：
+```
+“你” → “你好” → “你好！”
+```
+但可以只向 Zustand 同步一次最终的：
+```
+“你好！”
+```
+**合并的是同步次数，每个增量仍然参与计算。**
+
+同步前，Pipeline 还会：
+- 生成用于展示的消息列表。
+- 处理排序和历史、流式版本选择。
+- 将消息分到聊天区域和执行过程区域。
+随后通过 [ZustandConversationStateSync](/Users/aa/Desktop/musa-app/src/stores/zustandConversationStateSync.ts) 写入 store：
+![[截屏2026-10-04 10.21.49.png]]
+#### 页面订阅状态，选择渲染器是怎么做的？
+页面 Hook 订阅当前 `conversationId` 对应的消息。Zustand 更新后，React 根据新数据更新页面。
+消息展示的分发过程是：
+```
+MessageRendererHost
+→ renderMessageByType
+→ 根据 componentType 找渲染器
+```
+例如：
+```
+reasoning → ReasoningMessageRenderer
+tool_call → ToolCallMessageRenderer
+reply     → ReplyMessageRenderer
+```
+如果是 `reply`，还会继续按回复内容类型区分：
+```
+文本 → 文本展示
+图片 → 图片卡片
+文件 → 文件卡片
+站点 → 站点卡片
+```
+代码位置：[MessageRenderRegistry.tsx](/Users/aa/Desktop/musa-app/src/views/chatSession/components/MessageRenderRegistry.tsx)、[ReplyMessageRenderer.tsx](/Users/aa/Desktop/musa-app/src/views/chatSession/components/renderers/ReplyMessageRenderer.tsx)。
+到这里，用户看到：
+```
+用户：你好
+助手：你好！
+```
+后续有新事件，就再次经过“处理状态 → 同步 → 渲染”这段流程。
+#### 为什么需要`useChatConversationStream`这个hook？
+**这里的页面 Hook（`useChatConversationStream`）负责把“当前页面的会话信息”和“通用的流管理能力”接起来。**
+两边掌握的信息不同：
+- 页面 Hook 知道当前的 `conversationId`、发送参数，以及页面需要怎样响应事件。
+- `ChatStreamManager` 知道如何管理流、逐条读取事件、处理流的结束。
+Hook 通过这个回调把两边连接起来：
+```
+// Hook 知道当前 conversationId
+chatStreamManager.startStream({
+  sessionId,
+  generator,
+  onEvent: (event) => {
+    streamPipeline.pushStreamEvent(conversationId, event);
+  }
+});
+```
+这个 Hook 还负责发送、恢复流、连接状态、超时监测等页面业务编排。把这些逻辑集中在 Hook 中，页面组件就可以主要负责展示和绑定操作。
+#### Processor 的作用是什么？
+Processor 找到 Handler，Handler 修改具体消息。
+位置：[DefaultMessageProcessor](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/index.ts)。
+**Processor 是 Pipeline 里的“事件分发器”：拿到当前状态和一条业务事件，找到合适的 Handler 处理，再把新状态返回给 Pipeline。**
+它的核心接口是：
+```
+processStreamEvent(
+  state: IPipelineSessionState, // 当前会话状态
+  event: IChatDomainEvent       // 刚收到的业务事件
+): IPipelineSessionState       // 处理后的新状态
+```
+可以把三个角色分清：
+```
+Pipeline：管理去重、当前状态和提交时机
+    ↓
+Processor：判断事件应该怎么处理、交给谁
+    ↓
+Handler：执行具体规则，例如追加文字、更新工具状态
+```
+当前默认实现是 [DefaultMessageProcessor (line 293)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/index.ts:293)。
+
+**1. 先处理特殊情况**
+正式分发之前，Processor 会做一些通用处理：
+- 遇到 `stream.split`，冻结正在生成的内容，记录拆分状态。
+- 后续事件如果属于被拆分的组件，按拆分规则调整其目标组件。
+- 遇到 `component.start`，更新工作台当前的活动状态，例如正在思考或执行工具。
+因此，Processor 除了分发，也承担跨 Handler 的公共处理。
+**2. 第一层：按事件名决定处理方向**
+内部有一个 `primaryMap`，相当于分发表：
+
+|事件名|处理方向|
+|---|---|
+|`run.start`、`run.end`、`error`、`session.idle`|`RunHandler`|
+|`turn.start`、`turn.end`|`TurnHandler`|
+|`user.content`|`UserContentStreamHandler`|
+|`component.start/content/end`|继续判断组件类型|
+
+例如收到：
+```
+{
+  eventName: 'run.start',
+  runId: 'r1',
+  // 省略其他字段
+}
+```
+Processor 找到 `RunHandler`，交给它把 `runStatus` 改为 `streaming`，记录当前 `runId` 等信息，然后返回新状态。
+**3. 第二层：组件事件再按组件类型分发**
+`component.content` 只说明“某个组件有新内容”，还没有说明它是回复、思考还是工具调用。
+因此要继续看 `componentType`：
+
+|组件类型|Handler|
+|---|---|
+|`reply`|`ReplyHandler`|
+|`text`|`TextHandler`|
+|`reasoning`|`ReasoningHandler`|
+|`tool_call`|`ToolCallStreamHandler`|
+|`recommend_query`|`RecommendQueryHandler`|
+
+还有一个顺序细节：**在按组件类型分发前，会先检查特殊 Handler。** 例如工具执行产生的子消息，虽然看起来像普通文本，实际上应该挂到父工具卡片下，由 `ToolCallChildHandler` 处理。
+
+Processor 是 Pipeline 里的“事件分发器”：拿到当前状态和一条业务事件，找到合适的 Handler 处理，再把新状态返回给 Pipeline。
+
+**文字拼接由 Handler 调用的消息更新逻辑完成；Processor 负责选对处理规则。**
+如果收到 `component.end`，仍然根据组件类型交给对应 Handler，由它完成内容收尾、将状态改为 `done`。
+
+**5. 找不到处理规则怎么办**
+如果事件名未知、组件类型缺失或未注册，Processor 会记录告警和相关指标，并返回已经完成通用预处理的状态，不执行对应的消息更新。
+这也是排查“事件收到但内容没出现”的一个重要位置：**事件是否匹配到了正确的 Handler。**
+Processor 返回之后，Pipeline 才会暂存结果、安排同步到 Store。Processor 自己不负责建立 SSE 连接，也不直接更新 React 页面。
+另外，它还有 `processHistoryMessages()`，用于将历史消息交给相应的历史 Handler，逐条构建状态。实时事件和历史记录的输入形式不同，但最终都转换成 Pipeline 使用的消息状态。
+#### Handler的作用是什么？
+#### 重点区分几个“结束”
+
+| 事件              | 表示什么                                      |
+| --------------- | ----------------------------------------- |
+| `component.end` | 某个组件结束                                    |
+| `turn.end`      | 一个执行轮次结束                                  |
+| `run.end`       | 本次执行结束                                    |
+| `session.idle`  | 会话进入空闲状态                                  |
+| 事件流消费结束         | Manager 清理活跃流，上层调用 markCompletionEnded 收尾 |
+**一个组件完成，不代表整个 Agent 执行完成；一个 run 结束，也不能直接等同于网络连接关闭。**
+正式回复在第 162 条结束，但后面还要返回推荐问题，所以不能看到回复组件结束，就认为所有处理都结束了。
+本地 [runHandler.ts (line 85)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/runHandler.ts:85) 还做了兜底：收到 `run.end` 或 `session.idle` 时，将仍处于流式状态的消息收尾，避免漏掉 `component.end` 后页面一直显示正在输出。
+**业务结束事件也不等于网络连接关闭。** 这份文本能证明收到了结束信号；HTTP 响应何时结束，要结合 Network 状态判断。
+异常、重连和主动停止，是围绕这条主流程增加的分支
+#### 刷新后历史消息
+刷新后，页面通过历史接口恢复内容：
+```
+useHistoryMessageLoader
+→ useSessionMessagesInfiniteQuery
+→ 请求历史消息并由 TanStack Query 缓存
+→ 整理各页数据
+→ useHistoryMessageSync
+→ streamPipeline.applyHistory
+→ 历史数据适配、与当前状态合并
+→ 同步 Zustand
+→ 使用同一套渲染器显示
+```
+这里的职责是：
+- **TanStack Query**：管理历史请求、分页、缓存和重新获取。
+- **Pipeline**：把历史数据转换成展示模型，并处理与实时、本地消息的合并。
+- **Zustand**：保存页面当前使用的消息和运行状态。
+`applyHistory` 会先同步已有的 pending state，再处理历史快照，避免合并时漏掉尚未同步的流式变化。
+所以，两条入口最终在展示阶段汇合：
+```
+实时事件 → 逐步生成消息 ─┐
+                      ├→ 合并后的展示状态 → Zustand → 页面
+历史接口 → 转换历史消息 ─┘
+```
+你现在可以先对照代码记住这五个动作：**本地插入用户消息、接收并适配事件、按组件归并内容、按帧同步状态、按类型渲染。** 这五步串起来，就是项目普通对话的核心过程。
+#### 新人能沿着数据变化找到故障位置，才算从“听懂”进入“掌握”。
+
+|现象|优先检查|
+|---|---|
+|Network 有字节，但没有 `onmessage`|是否形成完整 SSE 记录，是否缺少结束空行|
+|有帧，但业务字段不对|Adapter 的 JSON 解析、字段提取和事件名|
+|有业务事件，但 Pipeline 没收到|Query 是否 `yield`，Manager 是否消费，Hook 回调是否接通|
+|Pipeline 收到，但消息不变化|是否被去重，是否选中正确 Handler，`componentId` 是否正确|
+|内容缺字或被覆盖|增量/全文语义、消息合并逻辑、是否基于最新 pending 状态|
+|状态有内容，主聊天区却没有|消息是否被分到了工作台|
+|Store 已更新，页面没变化|页面订阅的 `conversationId`、筛选条件和组件渲染|
+|回复已经完成，仍然显示生成中|结束事件、连接关闭收尾，以及对应的业务状态|
+调试时可以跟踪同一条事件：
+```js
+frame.id
+  → event.eventId
+  → event.componentId
+  → state.messagesById[componentId]
+  → Store 中的展示消息
+  → 页面组件
+```
+**能够讲给下一个人的标准**
+如果一个人能独立解释下面这些问题，并在代码里定位，就已经掌握了这条主链路：
+1. **为什么不能对每个网络 chunk 直接解析 JSON？**  
+    因为 chunk 不保证包含完整记录，必须先完成 SSE 分帧。
+2. **异步队列解决什么问题？**  
+    把底层回调推送接到上层异步迭代，并暂存尚未消费的帧。
+3. **Adapter 和 Handler 有什么区别？**  
+    Adapter 统一协议格式；Handler 根据业务事件更新状态。
+4. **很多内容事件为什么只显示成一条消息？**  
+    它们通过同一个 `componentId` 更新同一条消息。
+5. **Pipeline 为什么不能只读 Store？**  
+    Store 可能还未提交，必须优先使用前面事件产生的 pending 状态。
+6. **批量更新 UI 会不会漏掉中间事件？**  
+    事件仍逐条处理，合并的是向 Store 提交的状态。
+7. **`run.end` 为什么不能直接当作断开连接？**  
+    业务运行和网络连接有不同的生命周期。
+8. **后端换字段、消息追加错误、页面显示错误，分别改哪里？**  
+    依次检查 Adapter、Handler、展示状态与组件。
+
+让他实际演练一次也很有效：给同一个组件依次输入“你”“好”两个增量和一个结束事件，让他画出每次的状态；再重复发送其中一个相同 `eventId`，让他解释为什么不会重复追加。
+#### 调试时怎么跟踪同一事件？
 ## 二、简历第一条：流式对话与状态管理
 
 ### 表格总览
@@ -508,7 +1377,6 @@ HTTP 层    负责实际网络通信
 #### 需要补充说明
 这套范围有三个地方需要补充说明，才能真正连贯。
 **第一，消息发送可以不作为你的主责，但要理解它如何启动你的模块。**
-
 你需要说明：发送流程创建事件生成器，消费入口在新一轮 completion 开始前重置去重范围，再将业务事件交给 Pipeline。对应入口在 [useChatConversationStream.ts (line 204)](/Users/aa/Desktop/musa-app/src/views/chatSession/hooks/useChatConversationStream.ts:204)。
 
 所以可以说：
@@ -1604,18 +2472,13 @@ Store 更新会话状态及两类消息列表，并通知订阅者，React 随�
 事件 B：组件 c1，新增“好”
 事件 B：组件 c1，新增“好”（重复）
 ```
-
 处理结果是：
-
 ```
 eventId 判断第三条已经处理过 → 跳过
 componentId 判断前两条属于同一条消息 → 合成“你好”
 ```
-
 所以，`eventId` 回答“这次事件处理过没有”，`componentId` 回答“这次内容应该更新哪条消息”。
-
 **“时间戳修正”和“顺序索引”主要维护展示顺序。**
-
 连续收到很多事件时，它们可能落在同一毫秒。项目将接收时间修正为严格递增，减少排序歧义；`messageOrder` 则记录消息首次进入状态的顺序，作为排序依据。
 
 这里更准确的面试表达是：
@@ -1655,16 +2518,47 @@ componentId 判断前两条属于同一条消息 → 合成“你好”
 | 简历中的描述                               | 对应代码                                                                                                                                                                                                                                                                                                                                                          | 实际做了什么                                                                      |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | **后端 `run、turn、component` 等事件的前端适配** | [AssistantSseAdapter (line 126)](/Users/aa/Desktop/musa-app/src/libs/chatStream/protocols/assistantSseAdapter.ts:126)                                                                                                                                                                                                                                         | 解析 SSE 数据，识别事件类型，提取 `runId`、`turnId`、`componentId`、`parentId` 等字段，转换成统一业务事件 |
-| **维护执行过程中的状态**                       | [DefaultMessageProcessor (line 293)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/index.ts:293)，以及 Run、Turn、各组件 Handler                                                                                                                                                                                                                  | 根据事件更新运行状态、当前 turn，以及思考、工具调用和回复消息的内容与状态                                     |
+| ~~**维护执行过程中的状态**~~                   | ~~[DefaultMessageProcessor (line 293)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/index.ts:293)，以及 Run、Turn、各组件 Handler~~                                                                                                                                                                                                              | ~~根据事件更新运行状态、当前 turn，以及思考、工具调用和回复消息的内容与状态~~                                 |
 | **按轮次组织消息**                          | [RunHandler (line 56)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/runHandler.ts:56)、[messageGrouping (line 13)](/Users/aa/Desktop/musa-app/src/views/chatSession/utils/messageGrouping.ts:13)、[useActiveWorkbenchMessages (line 24)](/Users/aa/Desktop/musa-app/src/views/chatSession/hooks/useActiveWorkbenchMessages.ts:24) | 保存 `groupId`，将本地用户消息关联到对应组；按组组织助手消息，并筛选当前或指定轮次的工作台内容                        |
 | **依据父子关系归并工具调用子消息**                  | [ToolCallChildHandler (line 51)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/toolCallChildHandler.ts:51)                                                                                                                                                                                                                       | 根据 `parentId` 找到已存在的父工具消息，把子消息累积到父消息的 `children` 中                          |
 | **将流式事件转换为结构化展示数据**                  | [消息更新逻辑 (line 119)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/messageHandlerUtils.ts:119)、[IRenderMessage (line 297)](/Users/aa/Desktop/musa-app/src/libs/chatStream/types.ts:297)                                                                                                                                           | 将事件整理为带有内容、类型、状态、分组和父子关系的消息对象，供页面渲染                                         |
 | **推理过程、工具调用、执行结果及最终回复的展示**           | 消息渲染组件、工作台概览和工具详情面板                                                                                                                                                                                                                                                                                                                                           | 将不同类型的结构化消息呈现为推理内容、工具卡片、结果详情和正式回复                                           |
 
-这里有三个细节值得明确。
+[DefaultMessageProcessor (line 293)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/index.ts:293)为什么需要有primaryMap和secondaryMap
+因为事件包含两个不同维度：**“发生了什么”由 `eventName` 表达，“处理什么内容”由 `componentType` 表达**。两张 Map 分别对应这两个维度。
+例如：
+```
+{
+  eventName: 'component.content', // 组件内容正在更新
+  componentType: 'reply',        // 更新的是回复组件
+}
+```
+**`primaryMap` 先按事件类型分流。**
 
-**“按轮次组织”主要依赖 `groupId`。**  
-`turnId` 用于标识执行阶段，页面上的消息分组并不是简单按 `turnId` 分组。`RunHandler` 收到 `run.start` 后，会记录对应组，并给尚未关联组的本地用户消息回填 `groupId`。
+|`eventName`|去向|
+|---|---|
+|`run.start`、`run.end`|`RunHandler`|
+|`turn.start`、`turn.end`|`TurnHandler`|
+|`component.start/content/end`|进入组件类型分发|
+运行开始、运行结束这类事件，只看 `eventName` 就能确定处理者。组件事件还需要知道具体是什么组件，所以进入下一层。
+**`secondaryMap` 再按组件类型选择 handler。**
+
+|`componentType`|去向|
+|---|---|
+|`reply`|`ReplyHandler`|
+|`text`|`TextHandler`|
+|`reasoning`|`ReasoningHandler`|
+|`tool_call`|`ToolCallStreamHandler`|
+这样，同一个组件的整个生命周期都交给同一个 handler：
+```
+component.start   + reply ─┐
+component.content + reply ─┼→ ReplyHandler
+component.end     + reply ─┘
+```
+`ReplyHandler` 内部再根据 `eventName`，分别执行创建、内容更新、结束处理。
+
+
+
 
 **“父子归并”和“按轮次分组”是两种关系。**
 
@@ -1680,7 +2574,6 @@ componentId 判断前两条属于同一条消息 → 合成“你好”
 
 **展示又分为聊天区和工作台。**  
 Pipeline 会把正式回复等内容分到聊天区，把一般的执行过程内容分到工作台。相关入口包括：
-
 - [ReasoningMessageRenderer](/Users/aa/Desktop/musa-app/src/views/chatSession/components/renderers/ReasoningMessageRenderer.tsx)：推理内容的展开、收起及流式展示。
 - [WorkbenchOverview (line 35)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/WorkbenchOverview.tsx:35)：工具执行概览。
 - [MuseComputerToolCallPanelContent (line 24)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/MuseComputerToolCallPanelContent.tsx:24)：选中工具的详情入口，根据工具类型展示执行内容和结果。
@@ -1819,7 +2712,6 @@ registerMessageRenderer('reply', renderReplyMessage);
 
 ## 五、消息链路介绍
 ### 0. 发送消息之前
-
 #### **什么是completions请求？**
 `completions` 请求，就是这个项目向后端提交输入、请求 AI 执行并返回结果的接口请求。
 
@@ -1962,1088 +2854,15 @@ presign：用 path 换取缩略图访问 URL
 发送completions请求就是建立SSE连接吗？
 发送 POST `completions` 请求，响应类型为 `text/event-stream`，就可以确认这条请求建立了 SSE 响应流。
 ### 1. 用户点击发送，前端先做校验
-入口是 [useChatSessionView.ts](/Users/aa/Desktop/musa-app/src/views/chatSession/hooks/useChatSessionView.ts) 中的 `handleSend`，接着调用 `useChatConversationStream` 提供的 `sendMessage`。
-主要检查：
-- 输入是否有效。
-- 会话是否准备完成。
-- 是否正在处理重复提交。
-- Agent 是否已经初始化。
-- 是否满足发送条件。
-通过后，进入 `runSendChatCompletionFlow`。
-这一阶段解决的是：**这次发送是否可以被接受。**
 ### 2. 构造请求，同时先把用户消息显示出来
-
-位置：[sendChatCompletionFlow.ts](/Users/aa/Desktop/musa-app/src/views/chatSession/hooks/sendChatCompletionFlow.ts)。
-假设用户输入：
-```
-你好
-```
-代码先通过 `buildChatCompletionsFromParams` 构造服务端需要的请求数据，包含内容、Agent、频道等信息。
-随后调用：
-```
-streamPipeline.addUserMessage(conversationId, localMsg);
-```
-这会在本地加入用户消息并同步展示，因此**用户不需要等到服务端回复，就能看到自己刚发送的内容**。
-此时这条消息是本地临时消息。后续收到带有 `groupId` 的 `run.start` 时，代码会为尚未关联分组的本地用户消息补充关联。
 ### 3. 启动请求，持续接收 SSE 数据
-这一步的任务是：**建立 SSE 连接，把陆续到达的数据转换成事件，再逐条交给 Pipeline。**
-
-什么是pipeline ？
-**Pipeline 就是“处理流水线”**：数据进入后，按照固定步骤处理，得到结果。
-在这个项目里，`StreamPipeline` 的职责是：**接收业务事件，把它们变成页面可以展示的消息状态。**
-调用入口是：
-```
-streamPipeline.pushStreamEvent(conversationId, event);
-```
-#### 内容
-
-发送聊天请求后，服务器会保持响应流，随着内容生成，分多次返回数据。
-服务器传来的不只是文字，还带有事件名称、组件标识等信息，前端解析之后，得到一个更方便业务代码使用的对象。
-
-##### **1. 网络数据先拼成完整 SSE 帧**
-
-网络每次传来的 chunk 不一定是一条完整事件：一条事件可能分几次到达，一次也可能收到多条事件。
-如果直接对每个 chunk 执行 `JSON.parse`，很容易因为数据只有一半而失败。
-项目使用 `@microsoft/fetch-event-source` 处理这些边界。它持续读取字节，缓存不完整的行，解析 `id:`、`event:`、`data:`等字段，遇到空行才触发一次 `onmessage`，交出完整记录。[库的解析实现](https://github.com/Azure/fetch-event-source/blob/main/src/parse.ts)
-项目的 [onmessage (line 108)](/Users/aa/Desktop/musa-app/src/libs/sseClient/fetchEventSourceAdapter.ts:108) 拿到的已经是这样的对象：
-```js
-{
-  id: '12',
-  event: 'component.content',
-  data: '{"id":"c1", ... }'
-}
-```
-**此时 SSE 格式解析完成，但 `data` 仍然是字符串，尚未变成项目业务事件。**
-
-##### **2. `onmessage` 把帧放进异步队列**
-SSE 传输适配层[fetchEventSourceAdapter.ts (line 108)](/Users/aa/Desktop/musa-app/src/libs/sseClient/fetchEventSourceAdapter.ts:108)中的`streamSseWithFetchEventSource()` 内注册的 `onmessage` 回调接收底层库解析好的完整 SSE 消息；把消息整理成原始帧并放入异步队列，供后续程序按顺序读取。
-```js
-onmessage: (event) => {
-  const frame = buildRawFrame(
-    event.event ?? 'message',
-    event.data ?? '',
-    event.id,
-    event.retry
-  );
-  queue.push(frame);
-}
-```
-同一个函数通过 `yield* queue` 把帧向上输出。
-
-[AsyncIterableQueue:12 (line 12)](/Users/aa/Desktop/musa-app/src/libs/sseClient/asyncIterableQueue.ts:12) 负责连接“回调推送”和“异步迭代”：
-- 消费者正在等数据：`push()` 直接 resolve 等待中的 Promise。
-- 消费者还没来取：先放进 `buffer`。
-- 消费者取下一条：用 `shift()` 按到达顺序取出。
-- 队列为空：继续 `await`，等下一条到达。
-因此，不需要轮询，也不需要等整个响应结束。
-
-
-
-**`yield` 和 `for await` 怎么把这些层串起来**
-普通函数：
-```
-function getResult() {
-  return result;
-}
-```
-通常返回一次结果，函数就结束。
-异步生成器：
-```
-async function* getEvents() {
-  yield eventA;
-  yield eventB;
-}
-```
-可以分多次交出结果。执行到 `yield` 时，暂停这层生成器；消费者取下一条时，再继续。
-三个语法在这里各有一个作用：
-
-|语法|含义|
-|---|---|
-|`yield item`|向消费者交出一条数据|
-|`yield* otherGenerator`|把另一个生成器的输出逐条转交出去|
-|`for await (... of generator)`|持续取下一条；需要等待时就等待|
-
-底层 SSE 函数执行：
-[libs/sseClient/fetchEventSourceAdapter.ts (line 55)](/Users/aa/Desktop/musa-app/src/libs/sseClient/fetchEventSourceAdapter.ts:55)
-```
-yield* queue;
-```
-HTTP 层执行：
-[libs/httpClient/client.ts (line 341)](/Users/aa/Desktop/musa-app/src/libs/httpClient/client.ts:341)
-```
-yield* streamSseWithFetchEventSource(config);
-```
-Service 层执行：
-[services/chat/defaultService.ts (line 10)](/Users/aa/Desktop/musa-app/src/services/chat/defaultService.ts:10)
-```
-yield* http.streamSse(...);
-```
-所以这些层虽然都有 generator，但**没有每层都攒一份完整结果**，只是逐条向外传递。
-到了 [chatQueries.ts (line 55)](/Users/aa/Desktop/musa-app/src/queries/chatQueries.ts:55)，才发生业务转换：
-```
-for await (const frame of chatService.completions(...)) {
-  const events = getCurrentProtocolAdapter().decodeFrame(frame);
-
-  for (const event of events) {
-    yield event;
-  }
-}
-```
-这段可以直接读成：等一条原始帧，翻译成业务事件，把事件逐个交出去，然后再等下一条帧。
-这里虽然位于 `queries` 目录，但这段流的驱动机制是异步生成器，并不是每个 token 都经过一次 TanStack Query 请求。
-
-向上传数据为什么需要http层和service层？
-**单看“向上传数据”，确实不需要 HTTP 层和 Service 层。** 它们的存在主要是为了组织请求职责；返回时通过 `yield*` 把结果交回调用者。
-同一次调用有两个方向：
-```
-调用时：
-Query → Service → HTTP → SSE 函数
-
-数据返回时：
-Query ← Service ← HTTP ← SSE 函数
-```
-这两个中间层各自承担了请求侧的工作：
-
-|层|请求时负责什么|收到帧后做什么|
-|---|---|---|
-|Service|选择聊天接口、携带 sessionId、构造聊天重连请求体|原样转交|
-|HTTP|鉴权、公共请求头、URL、凭证刷新、重连策略|原样转交|
-|SSE 函数|建立连接、接收帧、管理队列|逐条输出帧|
-
-**为什么返回时还要经过它们？因为它们需要把底层结果暴露给自己的调用者。**
-
-**Adapter 怎样把原始帧翻译成业务事件**
-`chatQueries` 是调用方，`AssistantSseAdapter` 是它调用的协议转换工具。两者分工如下：
-- `chatQueries` 负责从 Service 逐条读取原始帧，调用适配器，再把转换后的业务事件向外输出。
-- `AssistantSseAdapter` 负责转换传入的这一帧，并返回业务事件数组。
-实际调用发生在 [chatQueries.ts (line 60)](/Users/aa/Desktop/musa-app/src/queries/chatQueries.ts:60)。
-其中，`getCurrentProtocolAdapter()` 获取统一配置的适配器实例；默认配置下，这个实例就是 `AssistantSseAdapter`，因此 `decodeFrame(frame)` 实际执行的是它的转换逻辑。
-
-Adapter 的核心作用，就是把原始 SSE 帧转换成统一的业务事件。
-[AssistantSseAdapter (line 126)](/Users/aa/Desktop/musa-app/src/libs/chatStream/protocols/assistantSseAdapter.ts:126) 主要做四件事：
-1. 确认事件名称，例如 `component.content`。
-2. 解析 `data` 中的 JSON。
-3. 提取并统一字段，例如 `component_type → componentType`。
-4. 补充 `eventId`、`receivedAt` 等处理所需信息。
-刚才的帧会变成下面这样的业务事件，省略可选字段：
-```
-{
-  eventId: '12:component.content:c1',
-  eventName: 'component.content',
-  receivedAt: 1720000000000,
-  componentId: 'c1',
-  componentType: 'reply',
-  turnId: 't1',
-  groupId: 'g1',
-  payload: {
-    content_delta: '你好'
-  }
-}
-```
-这时，后面的代码不需要再了解 SSE 的空行、字符串行、JSON 编码等细节。
-几个 ID 的职责也不同：
-
-| 字段               | 主要用途                       |
-| ---------------- | -------------------------- |
-| `eventId`        | 判断这个事件是否已经处理过              |
-| `componentId`    | 找到这次事件要更新的内容组件             |
-| `turnId`、`runId` | 标识所属的执行阶段或运行               |
-| `groupId`        | 把相关用户消息和助手内容归到同一组          |
-| `conversationId` | 前端按哪个会话保存和展示消息             |
-| `sessionId`      | 请求服务端及 Manager 管理活跃流时使用的标识 |
-| `parentId`       | 将特定子消息关联到父消息               |
-
-例如，三次文字追加可以有不同的 `eventId`，但共享同一个 `componentId`：
-```
-事件 12 → 更新 c1
-事件 13 → 更新 c1
-事件 14 → 更新 c1
-```
-它们共同更新一条消息，而不是创建三条消息。
-
-**适配器负责统一数据格式，还没有把多个文字片段拼成完整回复。**
-
-**3. Query 层逐帧解码，再逐个 `yield` 业务事件**
-中间的 `http.streamSse()` 和 `chatService.completions()` 用 `yield*` 透传原始帧。真正的业务转换发生在 [chatQueries.ts (line 55)](/Users/aa/Desktop/musa-app/src/queries/chatQueries.ts:55)：
-```ts
-for await (const frame of chatService.completions(sessionId, request, callbacks)) {
-  callbacks?.onRawFrame?.(frame);
-
-  const events = getCurrentProtocolAdapter().decodeFrame(frame);
-
-  for (const event of events) {
-    yield event;
-  }
-}
-```
-当前 [AssistantSseAdapter.decodeFrame():126 (line 126)](/Users/aa/Desktop/musa-app/src/libs/chatStream/protocols/assistantSseAdapter.ts:126) 会：
-- 对 `frame.data` 执行 `JSON.parse`。
-- 将 `frame.event` 归一成已知事件名。
-- 提取 `runId`、`turnId`、`componentId` 等业务字段。
-- 将 `delta`、`content` 等整理进 `payload`。
-- 生成用于去重的 `eventId`，补上 `receivedAt`。
-前面的示例会转换成下面这样的业务事件，省略可选字段：
-```
-{
-  eventId: '12:component.content:c1',
-  eventName: 'component.content',
-  receivedAt:  /* 接收时间 */,
-  componentId: 'c1',
-  componentType: 'text',
-  payload: { delta: '你好' }
-}
-```
-`decodeFrame()` 接口返回数组，允许一帧产生多个事件；当前 Adapter 的各分支通常返回一个事件。
-
-eventId是怎么组成的？
-`eventId` 是前端的 `AssistantSseAdapter` 生成的，其中用到的原始 SSE 帧 `id` 通常由服务端提供。
-例如服务端发送：
-```
-id: 12
-event: component.content
-data: {"id":"c1","component_type":"text","delta":"你好"}
-```
-底层 SSE 客户端解析后得到：
-```
-{
-  id: '12',                  // SSE 帧 ID
-  event: 'component.content',
-  data: '{"id":"c1", ...}'    // data 内的 id 是业务标识
-}
-```
-随后，[AssistantSseAdapter.ts (line 137)](/Users/aa/Desktop/musa-app/src/libs/chatStream/protocols/assistantSseAdapter.ts:137) 将它们组合：
-```
-const frameKey = frame.id ?? `${receivedAt}`;
-
-const dataUniqueId =
-  readStringField(dataRecord, 'id') ||
-  readStringField(dataRecord, 'run_id') ||
-  (typeof dataRecord.timestamp === 'number'
-    ? String(dataRecord.timestamp)
-    : '');
-
-const eventId = dataUniqueId
-  ? `${frameKey}:${eventName}:${dataUniqueId}`
-  : `${frameKey}:${eventName}`;
-```
-这个例子的结果就是：
-```
-eventId = '12:component.content:c1';
-```
-之后该 `eventId` 随业务事件传到 Pipeline，用于去重。**如果服务端没有提供帧 `id`，Adapter 会用前端接收时间作为第一部分。**
-
-
-**Service 负责请求，Manager 负责流的生命周期，消息内容的合并由后面的 Pipeline 和 Handler 完成。**
-
-#### 问题
-##### 接收数据
-解释一下EventStream/Response中的数据。
-拿你收到的一条回复事件举例：
-```
-id:118
-event:component.content
-data:{"component_type":"reply","group_id":"11908539857567895","id":"260b2494-e9b3-4637-8ac1-6ff21070ce4c","parent_id":"a8d6fbc4-0282-41e3-9223-26f1ab2fdcf3","payload":{"content_delta":"看","type":"text"}}
-```
-分两层理解：
-
-| 字段                          | 意思                       |
-| --------------------------- | ------------------------ |
-| 外层 `id:118`                 | 这条 SSE 事件的标识             |
-| `event:component.content`   | 事件类型：某个组件有新内容            |
-| `data:…`                    | 本项目传来的 JSON 业务数据         |
-| `component_type:"reply"`    | 正式回复组件                   |
-| JSON 里的 `id`                | **组件 ID**，用来判断这段内容属于哪条回复 |
-| `parent_id`                 | 父节点 ID，这里指向所属的 turn      |
-| `payload.content_delta:"看"` | 这次新增的文本                  |
-| `payload.type:"text"`       | 回复内容是文本                  |
-**外层的事件 ID 和 JSON 中的组件 ID，作用不同。**
-例如后续事件的外层 ID 从 `118` 变成 `119`，但组件 ID 保持不变，意思是：这是另一条事件，但它仍在更新同一个回复组件。
-另外，事件之间用空行分隔。一次网络读取可能拿到半条事件，也可能拿到多条事件，所以要先经过 SSE 解析，才能按事件处理。
-
-按照你这份数据，完整顺序如下：
-```
-1       user.content
-        回传用户输入：“你好” + 图片文件引用
-
-2       run.start
-        本次 Agent 执行开始
-
-3       turn.start
-        一个执行轮次开始
-
-4       component.start    reasoning
-5～115  component.content  推理内容增量，共 111 条
-116     component.end      推理组件结束，携带完整内容
-
-117     component.start    reply
-118～161 component.content 正式回复增量，共 44 条
-162     component.end      回复组件结束，携带完整回复
-
-163     component.start    recommend_query
-164     component.end      返回 3 条推荐问题
-
-165     turn.end
-166     run.end
-167     session.idle
-```
-这里有两个很值得注意的现象：
-- **一条 SSE 响应里可以承载多个组件。** 这次包含推理、正式回复、推荐问题。
-- **组件不一定都有增量事件。** 推荐问题直接从 `start` 到 `end`，完整数据在 `end` 时一次性给出。
-因此，前端不能把 SSE 理解为“不断往同一个字符串里加字”。
-
-重点理解 run、turn、component 的关系
-这份数据里的父子关系是：
-```
-run：本次 Agent 执行
-└── turn：执行中的一个轮次
-    ├── reasoning：推理组件
-    ├── reply：正式回复组件
-    └── recommend_query：推荐问题组件
-```
-你可以直接通过 ID 验证：
-- `turn.start.parent_id` 等于 `run.start.run_id`。
-- 三个组件的 `parent_id` 都等于这个 turn 的 `id`。
-- 三个组件有各自不同的组件 ID。
-**这里的 turn 是 Agent 执行协议中的轮次，不能简单等同于用户发了一次消息。** 这份样本恰好只有一个 turn；涉及工具调用的复杂执行可能有更多轮次。
-其他两个 ID 也要分清：
-
-| 标识           | 本次数据中的作用                              |
-| ------------ | ------------------------------------- |
-| `session_id` | 标识所属会话                                |
-| `group_id`   | 本次执行相关消息的分组标识；这份数据中 run、turn、组件使用同一个值 |
-
-
-你这份数据中，不同组件使用的字段并不完全相同：
-为什么要设置为不同？
-
-| 组件                | `component.content` 中的增量 | `component.end` 中的完整结果 |
-| ----------------- | ------------------------ | ---------------------- |
-| `reasoning`       | `payload.delta`          | `payload.full_content` |
-| `reply`           | `payload.content_delta`  | `payload.content`      |
-| `recommend_query` | 本次没有增量                   | `payload.queries`      |
-比如正式回复前两段是：
-```
-收到 "看"   → 页面显示：看
-收到 "到了" → 页面显示：看到了
-```
-前端的基本处理是：
-```
-根据组件 ID 找到原来的消息
-→ 取出这次的增量
-→ 追加到已有内容
-→ 更新页面
-```
-到 `component.end` 时，服务端又给出完整回复，前端用完整结果收尾，**不能把完整回复再追加一次，否则会重复显示。**
-本地代码里，[replyHandler.ts (line 15)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/replyHandler.ts:15) 专门把回复的 `content_delta` 适配成统一的 `delta`，再交给公共逻辑处理。这就是“协议数据适配”的一个具体例子。
-还有一点：**一条增量不一定是一个字，也不能直接等同于一个模型 token。** 你的样本里既有 `"看"`，也有 `"到了"`、`"完整？"`。
-
-重点区分几个“结束”
-
-|事件|表示什么|
-|---|---|
-|`component.end`|某个组件结束|
-|`turn.end`|一个执行轮次结束|
-|`run.end`|本次执行结束|
-|`session.idle`|会话进入空闲状态|
-
-正式回复在第 162 条结束，但后面还要返回推荐问题，所以不能看到回复组件结束，就认为所有处理都结束了。
-本地 [runHandler.ts (line 85)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/runHandler.ts:85) 还做了兜底：收到 `run.end` 或 `session.idle` 时，将仍处于流式状态的消息收尾，避免漏掉 `component.end` 后页面一直显示正在输出。
-**业务结束事件也不等于网络连接关闭。** 这份文本能证明收到了结束信号；HTTP 响应何时结束，要结合 Network 状态判断。
-
-**另外三个容易被问到的点**：
-- **`user.content` 是用户输入的回传。** 里面既有文本，也有图片的 `vm_path` 文件引用。前端如果发送时已经显示用户气泡，就需要识别这次回传，避免再增加一个重复气泡。
-- **`:ping` 是 SSE 注释形式的心跳。** 它不是回复内容，不应该变成消息气泡，也不代表执行结束。
-- **事件去重和内容归并是两回事。** 事件标识用于识别重复事件；组件 ID 用于把多条不同增量归到同一条消息。不能按组件 ID 去重，否则同一组件的后续增量都会被丢掉。外层事件 ID 也不能假设在所有请求中全局唯一。
-
-你现在最值得先掌握的是这条处理过程：
-```
-解析 SSE 事件
-→ 根据事件标识去重
-→ 根据事件类型和组件类型选择处理逻辑
-→ 根据组件 ID 归并增量
-→ 根据结束事件更新状态
-→ 将展示数据同步到页面
-```
-
-面试时可以这样概括：
-项目接收的 SSE 不只是文本片段，而是一套带有执行层级和生命周期的事件。前端先适配和去重，再按组件 ID 累积内容，按父子关系组织执行过程，并在组件或执行结束时收尾，最后把消息状态同步到页面。
-
-**group_id的作用？**
-`group_id` 首次出现在 `run.start` 事件中，此时正式回复还没有开始。
-**1. 从 SSE 数据里取出 `group_id`**
-[assistantSseAdapter.ts (line 159)](/Users/aa/Desktop/musa-app/src/libs/chatStream/protocols/assistantSseAdapter.ts:159)
-```
-const groupId = readStringField(dataRecord, 'group_id');
-```
-随后把它放进转换后的 `run.start`、`turn.start` 和组件事件中，供后续处理使用。
-**2. 给本地用户消息补充分组**
-[runHandler.ts (line 78)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/runHandler.ts:78)
-```
-localUserMessages: state.localUserMessages.map((message) =>
-  !message.groupId && event.groupId
-    ? { ...message, groupId: event.groupId }
-    : message
-)
-```
-这段发生在处理 `run.start` 时：
-```
-用户点击发送
-→ 前端先显示用户消息，此时没有 groupId
-→ 收到 run.start，其中包含后端分配的 group_id
-→ 给尚未归组的本地用户消息补上 groupId
-```
-这样用户问题就能和后续回复关联起来。
-**3. 筛选工作台要展示的消息**
-[useActiveWorkbenchMessages.ts (line 90)](/Users/aa/Desktop/musa-app/src/views/chatSession/hooks/useActiveWorkbenchMessages.ts:90)
-```
-const focused = allWorkbenchMessages.filter(
-  (m) => m.groupId === effectiveListFocusGroupId
-);
-```
-例如用户查看第二组回答的执行过程，就只取第二组的消息，避免混入其他组的工具调用和执行结果。
-**4. 合并历史数据时，避免重复显示用户消息**
-[streamPipelineUtils.ts (line 78)](/Users/aa/Desktop/musa-app/src/libs/chatStream/pipeline/streamPipelineUtils.ts:78)
-```
-if (message.groupId && historyUserGroupIds.has(message.groupId)) {
-  return false;
-}
-```
-这段在过滤“需要保留的本地用户消息”：
-
-> 如果历史数据已经有这个组的用户消息，就不再额外保留本地那条，避免页面显示两次。
-
-注意，这属于**历史数据与本地消息的归并**，不是 SSE 单条事件去重。
-
-**5. 重试时，找到对应的用户问题**
-[ChatSessionContent.tsx (line 342)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/ChatSessionContent.tsx:342)
-```
-onRetry: async (groupId: string) => {
-  const userMsgForGroup = messages.findLast(
-    (m) => m.role === MessageRoleEnum.USER && m.groupId === groupId
-  );
-  return onRetryMessage(groupId, userMsgForGroup?.content);
-}
-```
-点某组回答的“重试”时，用 `groupId` 找回这组原来的用户输入，再交给重试逻辑。
-**6. 点赞点踩也根据 group_id**
-
-SSE 异常后的自动重连？
-在 [client.ts (line 427)](/Users/aa/Desktop/musa-app/src/libs/httpClient/client.ts:427) 中，如果错误被判定为可重试，且没有达到次数上限，就会等待后重新连接。默认最多重试 **5 次**，可以通过环境变量调整。
-如果之前已经成功建立过连接，重连时会改用这样的请求体：
-```
-{
-  content: [],
-  subscribe_stream: true,
-  // channel_id、agent_id 等
-}
-```
-其目的是**恢复接收已有执行的事件**，所以不重新携带用户问题。若此前从未成功连接，则继续使用原请求体重试。正常关闭响应不会直接触发这条错误重试逻辑。
-
-
-
-如果在现在项目的基础上要做消息重试，你会怎么做？
-
-
-
-
-
-**SSE 数据中的 user.content, run.start, turn.start, component.start, component.content, component.end, run.end这些字段，是后端确定的，还是业界约定好的？**
-这些名称是本项目后端与前端约定的业务事件，不是 SSE 标准规定的。
-你项目里的 `AssistantSseAdapter`，就是负责把这套后端事件格式转换成前端统一事件模型。
-面试时可以说：
-我们使用 SSE 作为流式传输协议，在 SSE 之上约定了 run、turn、component 等业务事件。SSE 解决事件如何传输，业务协议解决这些事件表示什么，以及前端如何组织和展示执行过程。
-
-
-**AI的一次回复里面，一定只有一个user.content, 一个run，可能有多个turn，可以有多个component吗？**
-![[截屏2026-10-06 10.48.43.png|560]]
-
-
-如果ai回复的内容是图片，流程是怎样的，和纯文本输出有什么不同？
-
-**ai回复图片为什么会有三个气泡框，是怎么做到的？**
-前端依据的是 **3 个不同 `id` 的 `reply` 组件**，并不是根据 turn 数量或 `payload.type` 决定气泡数量。
-**遇到新的 `reply` 就拆一个展示组**
-[AssistantGroupBlock.tsx (line 160)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/AssistantGroupBlock.tsx:160) 的核心逻辑：
-```js
-if (isReply) replyCount++;
-const startsNewGroup = isReply && replyCount > 1;
-
-if (startsNewGroup || groups.length === 0) {
-  groups.push({ avatarTimestamp: msg.createdAt, messages: [msg] });
-} else {
-  groups[groups.length - 1].messages.push(msg);
-}
-```
-所以本次 **3 个不同 ID 的 `reply` → 3 个展示组**。之后才根据 `payload.type`，将其中两个渲染为文本气泡，一个渲染为图片卡片。
-
-**component_type有哪些值，它们有什么不同？**
-**不同 component 不一定都显示为聊天气泡**，还要看 `component_type`：
-- `reply`：显示为用户看到的回复，可以是文本、图片等。
-- `reasoning`、`tool_call`：通常进入工作过程展示区域。
-
-**为什么component.end中包含之前输出文本的所有内容？**
-因为本项目同时提供了 **流式增量** 和 **结束时的完整结果**：
-- `component.content`：传增量，让前端边接收边展示。
-- `component.end`：传完整内容，作为该组件结束时的最终结果。
-前端处理时，**增量追加，结束时用完整内容覆盖**。
-当前代码就是这样实现的，见 [messageHandlerUtils.ts (line 136)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/messageHandlerUtils.ts:136)：
-```js
-const nextContent =
-  event.eventName === SseEventNameEnum.COMPONENT_END
-    ? extractContentChunk(event) || currentMessage?.content || ''
-    : `${currentMessage?.content ?? ''}${extractContentChunk(event)}`;
-```
-这样即使中间文本增量漏收，只要收到完整的结束事件，最终文本仍能补齐。如果结束事件没带文本，代码会保留之前累积的内容。
-这里的“完整内容”仅指 **同一个 component ID 的内容**，不包含整个 turn 或其他气泡的文本。
-主要好处是：**过程可以实时展示，结束时又有一份确定的完整结果。**
-1. **校准最终文本**  
-    如果前端漏处理某个增量，结束时可以用全文覆盖，前提是最终事件成功收到。
-2. **减少对增量拼接的依赖**  
-    展示过程中需要拼接，但保存最终结果、复制内容或交给后续逻辑时，可以直接使用结束事件里的完整文本。
-3. **方便排查问题**  
-    可以比较“前端累积的文本”和“服务端最终全文”，判断问题发生在生成端，还是前端的事件处理过程中。
-4. **统一交付不同类型的结果**  
-    文本可以边生成边展示；图片通常直接在结束时返回 URL。两者都能通过 `component.end` 表示“该组件的最终结果已就绪”。
-代价是**文本会额外传输一次全文**。另外，完整结束事件只能补齐这个组件的内容，不能替代断线重连或整个会话的恢复机制。
-
-**图片component 和文本component有什么区别？**
-在你这份日志中，图片和文本的 **`component_type` 都是 `reply`**。区别在于它们的 `payload` 内容和输出过程。
-
-| 对比项                 | 文本回复                       | 图片回复              |
-| ------------------- | -------------------------- | ----------------- |
-| `component_type`    | `reply`                    | `reply`           |
-| `payload.type`（结束时） | `text`                     | `image`           |
-| 输出过程                | `start → 多次 content → end` | 本次是 `start → end` |
-| 中间事件                | `content_delta`，逐步输出文本     | 本次没有              |
-| 结束事件                | `content`，完整文本             | 图片 URL、缩略图、文件信息   |
-| 前端展示                | 文本气泡，支持流式展示                | 图片卡片              |
-
-
-如果ai需要调用工具，流程是怎样的？
-
-
-
-如果ai回复的内容是文档文件，流程是怎样的？
-
-ai 有哪些工具调用 ？
-
-ai执行到一半，把浏览器窗口关了，等一会再打开，会执行完吗？
-
-在ai执行过程中刷新页面，是怎么恢复ai执行状态的？
-
-在发送消息时如果网络断开，ui会显示吗，会重试请求吗，会重试几次？
-
-在接收消息过程中，网络中断会发生什么？如何保证消息继续显示？
-
-ai正在输出时发送下一条消息会发生什么？
-AI 正在输出时，用户仍然可以提交下一条消息。
-普通发送会先把新消息加入前端消息队列，不会因为这次提交就直接停止当前回复，也不会立即走新的消息发送流程。
-此外，界面还有“立即发送”和“停止生成”入口。停止生成会保留已输出内容、结束本地流式状态，通过 DELETE 接口通知后端停止，并停止当前流的消费。
-
-为什么点击停止生成后，还会继续流式输出一段时间？
-
-
 ### 4. Pipeline 接收事件，先去重，再交给Processor
-位置：[streamPipeline.ts](/Users/aa/Desktop/musa-app/src/libs/chatStream/pipeline/streamPipeline.ts)。
-
-**对于 SSE 业务事件，Pipeline 主要完成：去重、整理时间、读取状态、调用 Processor、暂存结果，再同步到 Store。**
-入口是 [streamPipeline.ts 中的 `pushStreamEvent()` (line 404)](/Users/aa/Desktop/musa-app/src/libs/chatStream/pipeline/streamPipeline.ts:404)。
-按实际执行顺序：
-
-| 步骤              | Pipeline 做什么                                               | 目的                                            |
-| --------------- | ---------------------------------------------------------- | --------------------------------------------- |
-| 1. 事件去重         | 检查当前会话是否已经处理过 `eventId`，重复则跳过                              | 防止文字重复追加等问题。例如同一个“好”被重复投递，不应该变成“你好好”。         |
-| 2. 调整时间         | 保证事件的 `receivedAt` 严格递增                                    | 避免大量事件同毫秒到达时，消息排序失去时间区分。它保留接收顺序，不能用于恢复任意业务乱序。 |
-| 3. 读取最新状态       | 优先读取尚未提交的 pending 状态，没有才读取 Store                           | 保证本次处理接着上一次结果继续                               |
-| 4. 调用 Processor | 传入“当前状态 + 事件”，取得新状态                                        | 由具体 Handler 执行内容追加、状态变更等业务规则                  |
-| 5. 暂存新状态        | 将结果保存到 `pendingStateByConversation`                        | 供下一条事件继续使用                                    |
-| 6. 安排提交         | 通常通过 `requestAnimationFrame` 合并提交                          | 减少频繁更新 Store                                  |
-| 7. 整理展示并同步      | 构建展示消息，处理历史/实时消息的展示关系，拆分对话区和工作台消息，再通过 `stateSync` 写入 Store | 让页面获得可直接使用的消息列表                               |
-
-可以这样理解：
-```
-业务事件
-  ↓
-Pipeline：去重、整理时间、读取最新状态
-  ↓
-Processor / Handler：计算新状态
-  ↓
-返回 Pipeline：暂存结果
-  ↓
-到提交时机：整理展示消息、同步 Store
-  ↓
-页面更新
-```
-**文字如何追加、工具结果如何合并，主要由 Processor 调用 Handler 完成；Pipeline 负责组织整个过程。**
-此外，Pipeline 还提供其他入口：添加本地用户消息 `addUserMessage()`、合并历史记录 `applyHistory()`、设置错误 `applyError()`、流结束收尾以及清空会话。
-
-
-**事件去重是怎么做的？**
-**每个会话保存一份已经处理过的事件 ID**
-Pipeline 用这个结构记录：
-```js
-private readonly processedEventIds = new Map<string, Set<string>>();
-```
-key 是 `conversationId`，**`channelId` 是前端的频道标识**，例如：`"muse"`、`"telegram"`、`"wechat"`。
-可以理解为：
-```
-会话 A → Set {事件 ID 1, 事件 ID 2}
-会话 B → Set {事件 ID 3}
-```
-每次事件到达，执行：
-```js
-let processed = this.processedEventIds.get(conversationId);
-
-// 该会话还没有登记集合，就创建一个
-if (!processed) {
-  processed = new Set();
-  this.processedEventIds.set(conversationId, processed);
-}
-
-// 相同 eventId 已登记，直接跳过
-if (processed.has(event.eventId)) {
-  return;
-}
-
-// 首次出现，登记后继续处理
-processed.add(event.eventId);
-```
-启动新的消费流时，Hook 会调用 `resetCompletionStreamEventDedup()` 清除该会话之前的去重记录。
-
-**整理时间：让每条被接受的事件时间严格递增**
-这一步由 [ensureMonotonicReceivedAt() (line 396)](/Users/aa/Desktop/musa-app/src/libs/chatStream/pipeline/streamPipeline.ts:396) 完成：
-```js
-const lastTs = this.lastMonotonicReceivedAt.get(conversationId) ?? 0;
-
-const monotonicTs = Math.max(event.receivedAt, lastTs + 1);
-
-this.lastMonotonicReceivedAt.set(conversationId, monotonicTs);
-
-if (monotonicTs === event.receivedAt) return event;
-
-return { ...event, receivedAt: monotonicTs };
-```
-核心公式是：
-```
-调整后的时间 = Math.max(本次接收时间, 上次调整后的时间 + 1);
-```
-单位是毫秒。例如同一会话连续收到：
-
-|事件|原始 `receivedAt`|调整后|
-|---|---|---|
-|A|1000|1000|
-|B|1000|1001|
-|C|1000|1002|
-|D|1010|1010|
-
-A、B、C 可能在同一毫秒内到达，调整后就有了严格递增的时间。D 本身已经更晚，直接保留。
-这些时间会用于消息创建时间等处理，帮助消息排序体现事件到达顺序。
-
-**eventId为什么要进行去重 ？**
-1. 断线重连后，服务端重放旧事件
-2. 服务端或前端逻辑重复投递同一事件
-
-**整理时间 receivedAt 的作用是什么？**
-当某个事件让前端创建一条新消息时，就把这个事件调整后的接收时间，记录为消息的创建时间。
-实际代码用这一句统一处理两种情况：
-[messageHandlerUtils.ts 第 152 行 (line 152)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/messageHandlerUtils.ts:152)
-```js
-createdAt: currentMessage?.createdAt ?? event.receivedAt
-```
-即：**已有创建时间就保留；没有，就用本次事件的接收时间。**
-
-**pending是什么？**
-`pending` 指“已经计算出来、等待提交到 Store 的状态”
-**pending 使用一个内存中的 `Map` 保存数据：key 是 `conversationId`，value 是这个会话最新的完整处理状态。**
-在 [streamPipeline.ts (line 37)](/Users/aa/Desktop/musa-app/src/libs/chatStream/pipeline/streamPipeline.ts:37) 中定义：
-```js
-private readonly pendingStateByConversation =
-  new Map<string, IPipelineSessionState>();
-```
-可以理解成：
-```
-Map
-├─ 会话 A → A 的最新状态
-└─ 会话 B → B 的最新状态
-```
-**每处理一条事件，就更新对应会话的值：**
-```js
-const nextState = processor.processStreamEvent(
-  this.getCurrentState(conversationId),
-  adjustedEvent
-);
-
-this.pendingStateByConversation.set(conversationId, nextState);
-```
-同一个 key 再次调用 `set()`，会替换之前的值。例如：
-```
-收到“你” → Map.set(会话A, 内容为“你”的状态)
-收到“好” → Map.set(会话A, 内容为“你好”的状态)
-收到“！” → Map.set(会话A, 内容为“你好！”的状态)
-```
-因此，**它只保留每个会话最新的一份状态，不会把每次中间结果都排队存起来。** 后一次结果已经包含前一次的累积内容。
-提交时，Pipeline 取出状态，同步到 Store，再删除这条 pending 记录：
-```js
-const nextState = this.pendingStateByConversation.get(conversationId);
-
-// 同步状态及展示消息
-this.syncSplitState(conversationId, nextState);
-
-// 删除已提交的暂存记录
-this.pendingStateByConversation.delete(conversationId);
-```
-它保存在当前运行环境的内存中，不会自动写入数据库或 `localStorage`。
-
-**读取最新状态是什么？**
-**“读取最新状态”就是：处理下一条事件前，先拿到这个会话截至上一条事件处理后的结果。**
-代码在 [streamPipeline.ts (line 85)](/Users/aa/Desktop/musa-app/src/libs/chatStream/pipeline/streamPipeline.ts:85)：
-```js
-private getCurrentState(conversationId: string): IPipelineSessionState {
-  return this.pendingStateByConversation.get(conversationId)
-    ?? this.stateSync.getState(conversationId);
-}
-```
-它按照这个优先级读取：
-1. **先读 pending 状态**：已经计算出来，但还没有同步到 Store 的最新结果。
-2. **没有 pending 才读 Store**：读取已经提交的状态；如果会话还没有状态，当前实现会提供初始空状态。
-为什么要优先读取 pending？因为 **Pipeline 逐条处理事件，但会合并提交 Store 更新**。
-读取出来的状态随后交给 Processor：
-```
-const nextState = processor.processStreamEvent(
-  this.getCurrentState(conversationId),
-  adjustedEvent
-);
-```
-
-为什么存在数据保存在pending，但还没有提交到store的情况？
-**因为 Pipeline 把“计算新状态”和“更新 Store”安排在两个时机执行，以减少频繁更新页面。**
-事件到达时，立即计算并暂存：
-```js
-const nextState = processor.processStreamEvent(currentState, event);
-
-this.pendingStateByConversation.set(conversationId, nextState);
-this.scheduleFlush();
-```
-但 `scheduleFlush()` 通常不会马上提交，而是预约浏览器下一次绘制前的回调：
-```js
-requestAnimationFrame(() => this.flushPending());
-```
-**从“暂存完成”到“这个回调执行”之间，就会出现 pending 已更新、Store 尚未更新的情况。**
-这样，两个事件都被处理了，但只提交一次 Store 更新，减少订阅它的 React 组件被频繁触发更新。
-**这是代码主动做的批量提交机制，不是 Store 写入速度慢。**
-
-
-**manager、pipeline、hook 三者的关系是什么？**
-[ChatStreamManager](/Users/aa/Desktop/musa-app/src/libs/chatStreamManager/chatStreamManager.ts)
-页面上使用了hook，Manager 方法里调用了 Hook 传进来的回调，回调里面再调用 Pipeline。
-**Manager 负责管理和消费事件流，Pipeline 负责根据事件更新消息状态。页面 Hook 用回调把两者连接起来。**
-```
-chatQueries 产出事件
-  ↓
-Manager 逐条读取
-  ↓
-调用 Hook 传入的 onEvent(event)
-  ↓
-Pipeline 去重、调整时间、读取最新状态
-  ↓
-调用 Processor 计算新状态
-  ↓
-暂存到 pending，再合并提交到 Store
-```
-连接代码在页面 Hook 中[useChatConversationStream.ts (line 226)](/Users/aa/Desktop/musa-app/src/views/chatSession/hooks/useChatConversationStream.ts:226)：
-```
-chatStreamManager.startStream({
-  sessionId,
-  generator,
-  onEvent: (event) => {
-    streamPipeline.pushStreamEvent(conversationId, event);
-  }
-});
-```
-Manager 内部只需要：
-```
-for await (const event of generator) {
-  onEvent(event);
-}
-```
-所以两者的关系是：
-- **数据流上**：Manager 是上游，Pipeline 是下游。
-- **代码依赖上**：Manager 不直接依赖 Pipeline，只依赖传入的回调。
-- **职责上**：Manager 管“流如何持续运行”，Pipeline 管“事件如何改变消息状态”。
-
-`ChatStreamManager`的作用？
-1. **登记流**：用 `sessionId` 记录正在运行的流，避免同一会话重复启动。
-2. **消费事件**：从 `chatQueries` 返回的生成器中逐条读取事件：
-    ```
-    for await (const event of generator) {
-      onEvent(event);
-    }
-    ```
-3. **维护状态**：将流标记为 `streaming`、`done` 或 `error`。
-4. **停止和清理**：停止时请求结束生成器；结束后移除活跃流记录。
-
-**为什么需要这个hook？**
-**这里的页面 Hook（`useChatConversationStream`）负责把“当前页面的会话信息”和“通用的流管理能力”接起来。**
-两边掌握的信息不同：
-- 页面 Hook 知道当前的 `conversationId`、发送参数，以及页面需要怎样响应事件。
-- `ChatStreamManager` 知道如何管理流、逐条读取事件、处理流的结束。
-Hook 通过这个回调把两边连接起来：
-```
-// Hook 知道当前 conversationId
-chatStreamManager.startStream({
-  sessionId,
-  generator,
-  onEvent: (event) => {
-    streamPipeline.pushStreamEvent(conversationId, event);
-  }
-});
-```
-这个 Hook 还负责发送、恢复流、连接状态、超时监测等页面业务编排。把这些逻辑集中在 Hook 中，页面组件就可以主要负责展示和绑定操作。
-
-
 ### 5. Processor 找到 Handler，Handler 修改具体消息
-位置：[DefaultMessageProcessor](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/index.ts)。
-
-**Processor 是 Pipeline 里的“事件分发器”：拿到当前状态和一条业务事件，找到合适的 Handler 处理，再把新状态返回给 Pipeline。**
-它的核心接口是：
-```
-processStreamEvent(
-  state: IPipelineSessionState, // 当前会话状态
-  event: IChatDomainEvent       // 刚收到的业务事件
-): IPipelineSessionState       // 处理后的新状态
-```
-可以把三个角色分清：
-```
-Pipeline：管理去重、当前状态和提交时机
-    ↓
-Processor：判断事件应该怎么处理、交给谁
-    ↓
-Handler：执行具体规则，例如追加文字、更新工具状态
-```
-当前默认实现是 [DefaultMessageProcessor (line 293)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/index.ts:293)。
-
-**1. 先处理特殊情况**
-正式分发之前，Processor 会做一些通用处理：
-- 遇到 `stream.split`，冻结正在生成的内容，记录拆分状态。
-- 后续事件如果属于被拆分的组件，按拆分规则调整其目标组件。
-- 遇到 `component.start`，更新工作台当前的活动状态，例如正在思考或执行工具。
-因此，Processor 除了分发，也承担跨 Handler 的公共处理。
-**2. 第一层：按事件名决定处理方向**
-内部有一个 `primaryMap`，相当于分发表：
-
-|事件名|处理方向|
-|---|---|
-|`run.start`、`run.end`、`error`、`session.idle`|`RunHandler`|
-|`turn.start`、`turn.end`|`TurnHandler`|
-|`user.content`|`UserContentStreamHandler`|
-|`component.start/content/end`|继续判断组件类型|
-
-例如收到：
-```
-{
-  eventName: 'run.start',
-  runId: 'r1',
-  // 省略其他字段
-}
-```
-Processor 找到 `RunHandler`，交给它把 `runStatus` 改为 `streaming`，记录当前 `runId` 等信息，然后返回新状态。
-**3. 第二层：组件事件再按组件类型分发**
-`component.content` 只说明“某个组件有新内容”，还没有说明它是回复、思考还是工具调用。
-因此要继续看 `componentType`：
-
-|组件类型|Handler|
-|---|---|
-|`reply`|`ReplyHandler`|
-|`text`|`TextHandler`|
-|`reasoning`|`ReasoningHandler`|
-|`tool_call`|`ToolCallStreamHandler`|
-|`recommend_query`|`RecommendQueryHandler`|
-
-还有一个顺序细节：**在按组件类型分发前，会先检查特殊 Handler。** 例如工具执行产生的子消息，虽然看起来像普通文本，实际上应该挂到父工具卡片下，由 `ToolCallChildHandler` 处理。
-
-Processor 是 Pipeline 里的“事件分发器”：拿到当前状态和一条业务事件，找到合适的 Handler 处理，再把新状态返回给 Pipeline。
-
-**文字拼接由 Handler 调用的消息更新逻辑完成；Processor 负责选对处理规则。**
-如果收到 `component.end`，仍然根据组件类型交给对应 Handler，由它完成内容收尾、将状态改为 `done`。
-
-**5. 找不到处理规则怎么办**
-如果事件名未知、组件类型缺失或未注册，Processor 会记录告警和相关指标，并返回已经完成通用预处理的状态，不执行对应的消息更新。
-这也是排查“事件收到但内容没出现”的一个重要位置：**事件是否匹配到了正确的 Handler。**
-Processor 返回之后，Pipeline 才会暂存结果、安排同步到 Store。Processor 自己不负责建立 SSE 连接，也不直接更新 React 页面。
-另外，它还有 `processHistoryMessages()`，用于将历史消息交给相应的历史 Handler，逐条构建状态。实时事件和历史记录的输入形式不同，但最终都转换成 Pipeline 使用的消息状态。
-
-### 6. 按帧把最新状态同步到 Zustand
-
-Handler 返回新状态后，Pipeline 先保存到：
-```
-pendingStateByConversation
-```
-然后通过 `requestAnimationFrame` 安排同步。
-假设同一帧里来了三个增量：
-```
-“你” → “好” → “！”
-```
-内部仍然逐个处理：
-```
-“你” → “你好” → “你好！”
-```
-但可以只向 Zustand 同步一次最终的：
-```
-“你好！”
-```
-**合并的是同步次数，每个增量仍然参与计算。**
-
-同步前，Pipeline 还会：
-- 生成用于展示的消息列表。
-- 处理排序和历史、流式版本选择。
-- 将消息分到聊天区域和执行过程区域。
-随后通过 [ZustandConversationStateSync](/Users/aa/Desktop/musa-app/src/stores/zustandConversationStateSync.ts) 写入 store：
-![[截屏2026-10-04 10.21.49.png]]
-
+### 6. Pipeline 按帧把最新状态同步到 Zustand
 ### 7. 页面订阅状态，选择渲染器
-
-页面 Hook 订阅当前 `conversationId` 对应的消息。Zustand 更新后，React 根据新数据更新页面。
-消息展示的分发过程是：
-```
-MessageRendererHost
-→ renderMessageByType
-→ 根据 componentType 找渲染器
-```
-例如：
-```
-reasoning → ReasoningMessageRenderer
-tool_call → ToolCallMessageRenderer
-reply     → ReplyMessageRenderer
-```
-如果是 `reply`，还会继续按回复内容类型区分：
-```
-文本 → 文本展示
-图片 → 图片卡片
-文件 → 文件卡片
-站点 → 站点卡片
-```
-代码位置：[MessageRenderRegistry.tsx](/Users/aa/Desktop/musa-app/src/views/chatSession/components/MessageRenderRegistry.tsx)、[ReplyMessageRenderer.tsx](/Users/aa/Desktop/musa-app/src/views/chatSession/components/renderers/ReplyMessageRenderer.tsx)。
-到这里，用户看到：
-```
-用户：你好
-助手：你好！
-```
-后续有新事件，就再次经过“处理状态 → 同步 → 渲染”这段流程。
-
 ### 8. 回复结束时，分别处理组件、执行和连接状态
-
-这三个结束概念需要分开：
-![[截屏2026-10-04 10.22.53.png]]
-因此，**一个组件完成，不代表整个 Agent 执行完成；一个 run 结束，也不能直接等同于网络连接关闭。**
-
-正常流程至此完成。异常、重连和主动停止，是围绕这条主流程增加的分支。
-
-
-如果ai输出时出现错误，前端是怎么展示和处理的？
-
-**新人能沿着数据变化找到故障位置，才算从“听懂”进入“掌握”。**
-
-|现象|优先检查|
-|---|---|
-|Network 有字节，但没有 `onmessage`|是否形成完整 SSE 记录，是否缺少结束空行|
-|有帧，但业务字段不对|Adapter 的 JSON 解析、字段提取和事件名|
-|有业务事件，但 Pipeline 没收到|Query 是否 `yield`，Manager 是否消费，Hook 回调是否接通|
-|Pipeline 收到，但消息不变化|是否被去重，是否选中正确 Handler，`componentId` 是否正确|
-|内容缺字或被覆盖|增量/全文语义、消息合并逻辑、是否基于最新 pending 状态|
-|状态有内容，主聊天区却没有|消息是否被分到了工作台|
-|Store 已更新，页面没变化|页面订阅的 `conversationId`、筛选条件和组件渲染|
-|回复已经完成，仍然显示生成中|结束事件、连接关闭收尾，以及对应的业务状态|
-调试时可以跟踪同一条事件：
-```js
-frame.id
-  → event.eventId
-  → event.componentId
-  → state.messagesById[componentId]
-  → Store 中的展示消息
-  → 页面组件
-```
-**能够讲给下一个人的标准**
-如果一个人能独立解释下面这些问题，并在代码里定位，就已经掌握了这条主链路：
-1. **为什么不能对每个网络 chunk 直接解析 JSON？**  
-    因为 chunk 不保证包含完整记录，必须先完成 SSE 分帧。
-2. **异步队列解决什么问题？**  
-    把底层回调推送接到上层异步迭代，并暂存尚未消费的帧。
-3. **Adapter 和 Handler 有什么区别？**  
-    Adapter 统一协议格式；Handler 根据业务事件更新状态。
-4. **很多内容事件为什么只显示成一条消息？**  
-    它们通过同一个 `componentId` 更新同一条消息。
-5. **Pipeline 为什么不能只读 Store？**  
-    Store 可能还未提交，必须优先使用前面事件产生的 pending 状态。
-6. **批量更新 UI 会不会漏掉中间事件？**  
-    事件仍逐条处理，合并的是向 Store 提交的状态。
-7. **`run.end` 为什么不能直接当作断开连接？**  
-    业务运行和网络连接有不同的生命周期。
-8. **后端换字段、消息追加错误、页面显示错误，分别改哪里？**  
-    依次检查 Adapter、Handler、展示状态与组件。
-
-让他实际演练一次也很有效：给同一个组件依次输入“你”“好”两个增量和一个结束事件，让他画出每次的状态；再重复发送其中一个相同 `eventId`，让他解释为什么不会重复追加。
-
-
-调试时怎么跟踪同一事件？
-
 ### 9. 刷新页面后，历史消息从另一条入口进入
-
-刷新后，页面通过历史接口恢复内容：
-
-```
-useHistoryMessageLoader
-→ useSessionMessagesInfiniteQuery
-→ 请求历史消息并由 TanStack Query 缓存
-→ 整理各页数据
-→ useHistoryMessageSync
-→ streamPipeline.applyHistory
-→ 历史数据适配、与当前状态合并
-→ 同步 Zustand
-→ 使用同一套渲染器显示
-```
-
-这里的职责是：
-
-- **TanStack Query**：管理历史请求、分页、缓存和重新获取。
-- **Pipeline**：把历史数据转换成展示模型，并处理与实时、本地消息的合并。
-- **Zustand**：保存页面当前使用的消息和运行状态。
-
-`applyHistory` 会先同步已有的 pending state，再处理历史快照，避免合并时漏掉尚未同步的流式变化。
-
-所以，两条入口最终在展示阶段汇合：
-
-```
-实时事件 → 逐步生成消息 ─┐
-                      ├→ 合并后的展示状态 → Zustand → 页面
-历史接口 → 转换历史消息 ─┘
-```
-
-你现在可以先对照代码记住这五个动作：**本地插入用户消息、接收并适配事件、按组件归并内容、按帧同步状态、按类型渲染。** 这五步串起来，就是项目普通对话的核心过程。
-
 ## 六、高频追问及回答
-
-### 2. 项目中的处理链路
-
-整体处理过程可以概括为：
-
-```text
-SSE 原始帧
-  → 协议解析与领域事件适配
-  → 事件缓冲与批量提交
-  → Reducer 累积会话状态
-  → Selector 生成统一消息模型
-  → Renderer Registry 选择具体组件
-  → 页面渲染
-```
-
-各层职责如下：
-
-- 协议适配层：隔离后端 SSE 协议，将原始帧转换成前端领域事件。
-- Buffer：将短时间内连续到达的事件批量提交，减少频繁更新。
-- Reducer：根据事件更新消息节点，保证状态变化集中且可预测。
-- Selector：把内部状态树转换为页面需要的扁平消息列表。
-- Renderer Registry：根据消息类型选择文本、工具、文件等渲染组件。
-
 ### 3. 历史消息与实时消息如何统一
 
 历史消息来自 REST API，是一次性返回的完整数据；实时消息来自 SSE，是不断到达的增量事件。两条链路在数据来源和处理方式上不同，但最终都转换为同一种渲染消息模型，再交给统一的 Renderer 展示。
@@ -3092,7 +2911,8 @@ app 路由层
 - `stores`：管理纯客户端 UI 状态。
 - `services`：按照业务领域封装请求，采用接口与实现分离。
 - `libs/utils`：HTTP、SSE、国际化以及纯函数工具。
-这种架构的核心价值是让变化被限制在对应层级。例如接口地址或返回格式变化时，优先在 Service 层消化；页面交互变化时，主要调整 Hook 和 Component；不会让请求代码、状态代码和渲染代码全部堆在页面组件中。
+这种架构的核心价值是让变化被限制在对应层级。
+例如接口地址或返回格式变化时，优先在 Service 层消化；页面交互变化时，主要调整 Hook 和 Component；不会让请求代码、状态代码和渲染代码全部堆在页面组件中。
 
 ### 1. 为什么同时使用 Zustand 和 TanStack Query？
 
@@ -3105,50 +2925,28 @@ app 路由层
 - 局部、稳定且树状传递的数据可以使用 Context。
 - 跨多个页面组件、更新较频繁的 UI 状态使用 Zustand，可以按 Selector 订阅，避免层层传参。
 
-### 2. 为什么使用 SSE，而不是 WebSocket？
-
-AI 生成结果主要是服务端持续向客户端单向推送，SSE 与现有 HTTP 基础设施兼容，协议简单，也比较容易处理鉴权、重连和代理。客户端发送消息仍然使用普通请求，服务端生成结果通过 SSE 增量返回，符合业务通信模型。
-
-如果业务需要客户端和服务端持续双向高频通信，例如多人实时协同，WebSocket 会更合适。
-
 ### TanStack Query 与手写请求状态
 
 - TanStack Query 已提供缓存、分页、重试、去重和失效刷新。
 - 手写请求状态在模块增多后容易重复，并且难以保证缓存一致性。
 
 ### Renderer 注册机制与条件判断
-
 - 少量消息类型可以直接使用 `if/switch`。
 - 当文本、工具、文件和业务卡片不断增加时，注册机制的扩展性更好，也能避免主消息组件不断膨胀。
-
 ### 3. 为什么 Service 层还要抽象接口？
-
 Query 不直接依赖 Axios，而是依赖领域 Service。这样可以集中处理请求细节，隔离后端接口变化，也方便测试时替换为 Mock Service。项目存在不同运行环境和服务实现的可能性，因此采用 interface、implementation 和 factory 的形式组织。
-
 ### 4. 流式消息怎样避免页面卡顿？
-
 不会让每个 SSE 小片段都直接触发完整消息树更新，而是先进行短时间缓冲，再批量应用事件。状态计算集中在 Reducer，渲染层只消费 Selector 输出的结果；同时控制组件订阅范围，对稳定组件进行缓存，历史内容采用分页加载。
-
 ### 5. 如何处理会话切换产生的竞态？
-
 每条流和对应的 session 绑定。切换会话时，需要终止或隔离旧会话的异步任务，并在写入状态前再次校验当前 session，避免旧请求返回后覆盖新会话。对于可取消请求可以使用 AbortController；不能取消的请求则通过请求标识或 session 标识丢弃过期结果。
-
 ### 6. 项目怎样保证代码质量？
-
 项目使用 TypeScript strict、ESLint、Vitest 和 Testing Library。提交和 CI 阶段会执行类型检查、Lint、循环依赖检测、国际化完整性检查和相关单元测试。新增工具函数和业务 Hook需要覆盖正常路径以及错误或边界路径。
-
 另外，项目要求用户可见文案统一国际化、新增 UI 支持暗色模式、HTTP 请求走统一 Client，并限制组件文件规模，避免复杂逻辑持续堆积。
-
 ### 7. 为什么使用 Next.js？
-
 应用既有登录后的工作台，也有官网、定价、功能介绍和内容页面。Next.js 可以同时支持 App Router、SSR、SEO 页面和客户端交互。在公开页面上可以利用服务端渲染改善首屏和搜索引擎收录；进入工作台后则以客户端交互为主。
-
 ### 8. 项目中最有挑战的部分是什么？
-
 推荐回答 SSE 流式消息系统，因为它同时涉及协议适配、异步事件、状态建模、渲染性能、多会话隔离和扩展性，能够体现复杂前端系统设计能力。
-
 回答时不要只说“实现了流式输出”，而要说明：为什么简单拼接不够、系统被拆成哪些层、每层解决什么问题，以及这种设计带来了什么收益。
-
 ## 七、量化结果准备
 
 正式面试前至少准备两项真实数据，可以从以下维度选择：
