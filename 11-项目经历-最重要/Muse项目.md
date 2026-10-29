@@ -1,11 +1,11 @@
+建议调整的是**第一、二条的边界**：第二条里的“Processor + Handler、消息增量更新、执行状态流转及结束兜底”与第一条重叠较多，可以集中放在第一条；第二条侧重历史缓存、历史与实时合并、轮次分组和虚拟列表。这样第三条作为渲染层，三条职责会更清楚。
 ## 一、项目介绍
 ### 这是一个什么项目？
 我参与的是 Muse 前端主项目，它是一款面向知识工作者的 AI Agent Web 应用。
 
-它和普通聊天机器人最大的区别是，除了支持流式 AI 对话，还能够调用技能和第三方连接器完成任务，例如搜索资料、处理文件、生成图片或文档，并把生成的内容沉淀到资料库。另外，项目还支持工作记忆、定时任务、多会话，以及 Telegram、微信等外部渠道接入。
-与普通聊天机器人的主要区别是：普通聊天产品以“回答问题”为主，而 Musa 更关注“完成任务”，形成“用户提出目标—Agent 调用工具执行—生成产物—产物沉淀和复用”的完整闭环。
+它和普通聊天机器人最大的区别是，除了支持流式 AI 对话，还能够调用技能和第三方连接器完成任务，例如搜索资料、处理文件、生成图片或文档，用户获得的是一条从提出需求到拿到成果的完整流程。并把生成的内容沉淀到资料库。另外，项目还支持定时任务和工作记忆。记忆感知则让用户看到助理正在记录哪些偏好，体现持续助理的产品定位。
 
-技术上，项目使用 Next.js 16、React 19 和 TypeScript，采用 App Router。UI 使用 Tailwind CSS 和 CSS Module。状态管理进行了明确拆分：Zustand 负责弹窗、面板、输入框等客户端瞬时状态；TanStack Query 负责会话、用户、文件等服务端数据的缓存、分页和同步。
+技术上，项目使用 **Next.js 16**、React 19 和 TypeScript，采用 App Router。UI 使用 Tailwind CSS 和 CSS Module。状态管理进行了明确拆分：Zustand 负责弹窗、面板、输入框等客户端瞬时状态；TanStack Query 负责会话、用户、文件等服务端数据的缓存、分页和同步。
 
 项目采用严格的分层架构：路由层只处理参数和权限；View 负责页面组装；Component 负责渲染；Hook 负责编排业务；再向下依赖 Query、Store 和 Service。Service 层负责接口抽象，采用 interface、实现类和工厂的方式进行抽象，并通过统一的 HTTP Client 处理鉴权、Token 刷新和异常。
 
@@ -24,6 +24,38 @@
 面试官通常更关心：为什么这样设计、遇到了什么问题、方案有什么取舍，以及你在其中实际做了什么。
 你主要负责哪些内容？
 负责的内容边界
+
+什么是next.js ?
+**Next.js 是基于 React 的 Web 应用框架。** 它在 React 的基础上，补充了构建完整网站需要的路由、服务端渲染、接口和构建部署等能力。
+可以这样理解：
+- **React**：负责用组件构建界面，通过状态变化更新页面。
+- **Next.js**：组织整个应用，决定 URL 对应哪个页面、哪些代码在服务端执行、页面如何生成和部署。
+例如，React 本身不规定如何创建 `/chat` 页面。Next.js 使用目录约定：
+```
+src/app/
+├── chat/
+│   └── page.tsx       → /chat
+├── library/
+│   └── page.tsx       → /library
+└── layout.tsx         → 共享布局
+```
+Next.js 既能在服务端生成页面内容，也能让浏览器接管按钮点击、输入、聊天消息更新等交互。**使用 Next.js，不代表所有逻辑都在服务端运行。**
+放到你的项目里：
+
+> Next.js 提供应用框架，React 实现具体界面；官网使用服务端渲染和 SEO 能力，聊天工作台的实时交互主要在浏览器端完成。
+
+next.js在项目中有什么作用，为什么要选择next.js ？
+我们的项目同时包含 AI 聊天工作台和官网、博客、功能介绍等公开页面，选择 Next.js，主要是希望用同一套 React 工程承载这两类场景。
+在项目里，Next.js 主要有三个作用：
+第一，用 App Router 管理路由和共享布局，比如多语言路由，以及聊天、资料库共用的工作台布局。路由层读取参数，具体业务放在 views 中。
+第二，为公开页面提供服务端渲染和 SEO 支持。我们使用了动态 Metadata、多语言链接、分享卡片、站点地图和结构化数据，方便搜索引擎收录和链接分享。
+第三，提供少量服务端能力，比如开发环境的 SSE 接口代理、文件资源代理，以及请求入口的语言处理和移动端跳转。
+选择它不是因为 AI 聊天必须依赖 Next.js。聊天里的 SSE 解析、消息状态归并和 React 渲染都是独立的客户端逻辑。Next.js 的主要价值，是把官网需要的服务端能力和工作台需要的客户端交互整合起来，减少单独搭建和维护的成本。
+
+为什么不用 React + Vite ？
+React + Vite 完全能实现聊天工作台。如果项目只有登录后的聊天功能，我也会考虑这个方案。但我们还有公开内容和 SEO 需求，使用 Next.js 可以统一技术栈。当然，代价是需要处理服务端与客户端边界、浏览器依赖兼容，以及 Node.js 服务部署，这是我们为统一承载两类场景接受的复杂度。
+
+
 
 #### Hook 到 HTTP 层数据流
 ```
@@ -1318,6 +1350,38 @@ useHistoryMessageLoader
 历史接口 → 转换历史消息 ─┘
 ```
 你现在可以先对照代码记住这五个动作：**本地插入用户消息、接收并适配事件、按组件归并内容、按帧同步状态、按类型渲染。** 这五步串起来，就是项目普通对话的核心过程。
+#### [DefaultMessageProcessor (line 293)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/index.ts:293)为什么需要有primaryMap和secondaryMap
+因为事件包含两个不同维度：**“发生了什么”由 `eventName` 表达，“处理什么内容”由 `componentType` 表达**。两张 Map 分别对应这两个维度。
+例如：
+```
+{
+  eventName: 'component.content', // 组件内容正在更新
+  componentType: 'reply',        // 更新的是回复组件
+}
+```
+**`primaryMap` 先按事件类型分流。**
+
+|`eventName`|去向|
+|---|---|
+|`run.start`、`run.end`|`RunHandler`|
+|`turn.start`、`turn.end`|`TurnHandler`|
+|`component.start/content/end`|进入组件类型分发|
+运行开始、运行结束这类事件，只看 `eventName` 就能确定处理者。组件事件还需要知道具体是什么组件，所以进入下一层。
+**`secondaryMap` 再按组件类型选择 handler。**
+
+|`componentType`|去向|
+|---|---|
+|`reply`|`ReplyHandler`|
+|`text`|`TextHandler`|
+|`reasoning`|`ReasoningHandler`|
+|`tool_call`|`ToolCallStreamHandler`|
+这样，同一个组件的整个生命周期都交给同一个 handler：
+```
+component.start   + reply ─┐
+component.content + reply ─┼→ ReplyHandler
+component.end     + reply ─┘
+```
+`ReplyHandler` 内部再根据 `eventName`，分别执行创建、内容更新、结束处理。
 #### 新人能沿着数据变化找到故障位置，才算从“听懂”进入“掌握”。
 
 |现象|优先检查|
@@ -1360,6 +1424,432 @@ frame.id
 
 让他实际演练一次也很有效：给同一个组件依次输入“你”“好”两个增量和一个结束事件，让他画出每次的状态；再重复发送其中一个相同 `eventId`，让他解释为什么不会重复追加。
 #### 调试时怎么跟踪同一事件？
+
+## Zustand 和 TanStack Query
+### 什么是 Zustand ？
+**Zustand 是一个轻量的状态管理库，用来让多个组件共享和修改状态。**
+在 React 中，`useState` 通常管理单个组件里的状态。如果多个相距很远的组件都需要使用同一个状态，就可以把它放进 Zustand 的 Store（状态仓库），组件按需订阅。
+比如聊天应用中的：
+- 当前选中的会话 ID。
+- 侧边栏是否展开。
+- 设置弹窗是否打开。
+- 跨组件共享的输入草稿。
+当状态变化时，订阅了相关数据的组件就可以更新界面。
+你可以把它理解为：**管理“用户正在怎样操作界面”。**
+
+例如，用户菜单里的按钮可以打开设置弹窗，弹窗组件则读取“是否打开”。它们不需要通过父组件逐层传递 props，而是共享一个 store。
+项目的 [useUiStore.ts (line 37)](/Users/aa/Desktop/musa-app/src/stores/useUiStore.ts:37) 中，核心逻辑可以简化成：
+```js
+export const useUiStore = create<IUiState>((set) => ({
+  settingsModalOpen: false,
+
+  setSettingsModalOpen: (open) =>
+    set({ settingsModalOpen: open }),
+
+  // 其他状态省略
+}));
+```
+组件中这样使用：
+```js
+const open = useUiStore((s) => s.settingsModalOpen);
+const setOpen = useUiStore((s) => s.setSettingsModalOpen);
+
+// 用户点击时
+setOpen(true);
+```
+这里有三个概念：
+- **state**：`settingsModalOpen`，保存当前值。
+- **action**：`setSettingsModalOpen`，修改状态的方法。
+- **selector**：`(s) => s.settingsModalOpen`，声明组件订阅哪个值。
+订阅 `settingsModalOpen` 的组件，会在这个值变化时重新渲染。项目要求按字段订阅，避免 `useUiStore()` 订阅整个 store，导致无关状态变化也触发更新。
+### 什么是 TanStack Query ？
+TanStack Query 是一个异步数据管理库，主要用来获取、缓存和同步服务端数据。
+例如聊天应用需要从接口获取会话列表。除了发送请求，还需要处理：
+- 请求中显示加载状态。
+- 请求失败后显示错误、重试。
+- 多个组件使用同一份数据时共享缓存。
+- 数据过期后重新获取。
+- 删除会话后刷新列表。
+TanStack Query 帮你管理这些过程。实际 HTTP 请求仍由 Axios 等工具执行。
+你可以把它理解为：**管理“服务器上的数据，以及它在前端的更新过程”。**
+
+结合你的项目：**用户点击一个会话 → Zustand 保存选中的会话 ID → TanStack Query 根据 ID 获取并缓存消息 → 组件展示消息。**
+
+**TanStack Query：管理请求结果及其生命周期**
+用户信息需要从后端获取，还涉及加载中、请求失败、缓存、重试、修改后刷新等问题。项目把这些交给 TanStack Query。
+实际代码在 [userQueries.ts (line 45)](/Users/aa/Desktop/musa-app/src/queries/userQueries.ts:45)：
+```js
+export function useUserInfoQuery() {
+  const userService = useUserService();
+
+  return useQuery({
+    queryKey: queryKeys.user.info(),
+    queryFn: () => userService.getUserInfo(),
+    enabled: tokenManager.hasStoredToken(),
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
+  });
+}
+```
+每项配置的含义是：
+
+|配置|在这里的作用|
+|---|---|
+|`queryKey`|用户信息这份缓存的标识|
+|`queryFn`|真正获取数据的方法，通过项目 service 调接口|
+|`enabled`|有存储的 token 时才启用自动查询|
+|`staleTime`|获取成功后，5 分钟内认为数据新鲜|
+|`refetchOnWindowFocus: false`|切回浏览器窗口时，不因此自动重新请求|
+组件或业务 hook 可以直接取得数据和请求状态：
+```js
+const {
+  data: userInfo,
+  isLoading,
+  isError,
+} = useUserInfoQuery();
+```
+因此，不需要再手动维护一套 `userInfo`、`loading`、`error`，并编写对应的 `useEffect` 请求逻辑。
+注意：**`staleTime: 5 分钟` 不代表每隔 5 分钟请求一次，也不代表缓存 5 分钟后被删除。**它控制数据何时变旧；变旧后，再根据挂载、网络恢复等条件决定是否重新请求。缓存回收由 `gcTime` 控制，定时轮询由 `refetchInterval` 控制。[官方说明](https://tanstack.com/query/latest/docs/framework/react/guides/important-defaults)
+
+**修改服务端数据后，Query 负责让缓存跟上变化**
+项目用 `useMutation` 封装修改操作。例如，[useUpdateProfileMutation (line 56)](/Users/aa/Desktop/musa-app/src/queries/userQueries.ts:56)：
+```js
+return useMutation({
+  mutationFn: ({ userId, formData }) =>
+    userService.updateProfile(userId, formData),
+
+  onSuccess: () => {
+    queryClient.invalidateQueries({
+      queryKey: queryKeys.user.info(),
+    });
+  },
+});
+```
+这段逻辑表示：
+1. 调用 service，保存用户资料。
+2. 成功后，把用户信息缓存标记为过期。
+3. 对当前活跃且已启用的相关查询，默认在后台重新获取。
+4. 使用这份缓存的组件随数据更新。
+`invalidateQueries` 的作用是标记过期，并按条件触发重新获取。[官方说明](https://tanstack.com/query/latest/docs/framework/react/guides/query-invalidation)
+项目还有另一种方式：[更新用户设置 (line 79)](/Users/aa/Desktop/musa-app/src/queries/userQueries.ts:79)成功后，直接通过 `setQueryData` 把服务端返回值写入缓存，减少一次重新获取。
+按项目规范，**stores 和 queries 互不依赖，由业务 hook 编排它们**。请求链路是：
+```
+页面 / 组件
+    ↓
+业务 hook
+    ├─ Zustand：读取、修改 UI 状态
+    └─ TanStack Query：管理服务端数据
+            ↓
+       service 工厂 / 接口 / 实现
+            ↓
+         apiClient
+```
+如果把用户信息同时保存在 Query 和 Zustand，就需要额外处理“两份数据如何同步”，容易出现头像已经更新、某处仍显示旧头像的问题。
+### 并非所有“消息”都只存在 Query：
+- [sessionQueries.ts (line 162)](/Users/aa/Desktop/musa-app/src/queries/sessionQueries.ts:162) 使用 `useInfiniteQuery` 获取和缓存历史消息，管理游标分页。
+- [useChatMessagesStore.ts (line 5)](/Users/aa/Desktop/musa-app/src/stores/useChatMessagesStore.ts:5) 保存按会话组织的渲染消息、工作台消息和流式处理状态。
+- [zustandConversationStateSync.ts (line 11)](/Users/aa/Desktop/musa-app/src/stores/zustandConversationStateSync.ts:11) 把流式 pipeline 的处理结果同步给 Zustand。
+- 历史消息也会通过 [useHistoryMessageSync.ts (line 41)](/Users/aa/Desktop/musa-app/src/views/chatSession/hooks/useHistoryMessageSync.ts:41) 进入 pipeline，经过整理后同步到 Zustand，供页面统一展示。
+所以理解这个项目时，要区分 **“后端返回的历史消息数据”** 和 **“前端流式处理过程中的渲染状态”**。新增普通接口数据仍应优先放 Query；只有组件自己使用的临时状态，用 `useState` 就够了。
+### 项目为什么选择 Zustand 和 TanStack Query ？
+重点是把**项目场景、选型原因、实际收益**连起来：
+“我们项目是一个 AI 对话应用，既有输入草稿、面板开关、流式输出这些交互状态，也有会话列表、历史消息、用户信息、积分这些服务端数据。所以选型时，我首先按状态的归属和生命周期做了划分：**Zustand 管客户端交互和运行时状态，TanStack Query 管服务端数据的获取、缓存和同步。**
+
+**选择 Zustand，主要考虑交互状态共享和订阅粒度。**
+比如聊天输入框的草稿，需要支持页面切换、刷新恢复，以及从其他组件填入推荐问题。如果都放在页面入口的 `useState` 里，就容易产生多层传参，也会扩大每次输入带来的更新范围。项目把它独立到 `useChatInputStore`，组件按 selector 订阅需要的字段，减少无关更新。
+另外，我们的 SSE 流处理是在 React 组件之外运行的。Zustand 可以通过 `getState()` 调用 action，项目中的流式 pipeline 就通过适配器，把消息和运行状态同步到 store，再由聊天区、工作台等组件分别订阅。这很适合我们的架构。selector 和组件外访问也是 Zustand 提供的能力。[官方说明](https://github.com/pmndrs/zustand)
+
+**选择 TanStack Query，主要是为了统一处理服务端数据的生命周期。**
+服务端数据除了请求，还涉及缓存复用、过期判断、失败重试、分页，以及修改后的同步。如果全部塞进 Zustand，这些逻辑就需要自己维护；TanStack Query 已经提供了这些机制。[官方说明](https://tanstack.com/query/latest/docs/framework/react/overview)
+
+项目里有几个具体例子：
+
+- 会话列表通过统一的 `queryKey` 管理，重命名或删除成功后调用 `invalidateQueries`，让相关查询重新同步。
+- 历史消息使用 `useInfiniteQuery`，通过消息游标向上加载更早的记录。
+- 缓存策略按业务配置，例如用户信息的 `staleTime` 是 5 分钟，积分余额是 1 分钟；全局查询默认失败重试一次。
+
+**两者如何配合，也有明确的业务例子：对话结束后，订阅 Zustand 中流状态变为 `done`，再让 TanStack Query 的积分余额缓存失效，使正在展示的余额重新获取。**这样实时交互与服务端数据同步各自有明确职责。
+
+相比 Redux Toolkit，我们当前的客户端共享状态更适合按业务拆成小 store，Zustand 的接入和维护成本符合需求；而服务端缓存交给 TanStack Query，可以减少自行维护异步状态的代码。这个选择主要依据项目需求和维护成本。”
+
+面试时还可以补充一句，体现你了解实际实现的边界：
+**“划分依据不只是数据来自哪里，还包括谁维护它、如何更新。流式消息虽然来自服务端，但项目把正在生成的消息和运行状态放在 Zustand，由 pipeline 驱动；历史消息的请求和缓存则交给 TanStack Query。”**
+### zustand 和 TanStack Query 是怎么使用的 ？
+可以用一个聊天场景理解：**Zustand 保存“选中了哪个会话”，TanStack Query 根据会话 ID 获取消息，并在删除消息后刷新数据。**
+
+你项目已经安装了这两个库，下面演示核心用法。示例中的 Service 方法是假设的接口，需要对接实际业务。
+
+**1. Zustand：创建状态仓库**
+
+Store 里面通常放两类东西：**状态**和**修改状态的方法**。
+
+```
+import { create } from 'zustand';
+
+interface IChatUiStore {
+  selectedChatId: string | null;
+  selectChat: (chatId: string) => void;
+}
+
+export const useChatUiStore = create<IChatUiStore>()((set) => ({
+  selectedChatId: null,
+
+  selectChat: (chatId) => {
+    set({ selectedChatId: chatId });
+  },
+}));
+```
+
+这里：
+
+- `create` 创建 Store，并返回一个可以在组件中使用的 Hook。
+- `selectedChatId` 是共享状态。
+- `selectChat` 是修改状态的方法。
+- `set` 更新状态。
+
+组件或业务 Hook 可以分别订阅需要的字段：
+
+```
+const selectedChatId = useChatUiStore(
+  (state) => state.selectedChatId,
+);
+
+const selectChat = useChatUiStore(
+  (state) => state.selectChat,
+);
+
+// 用户选择会话时调用
+selectChat(chatId);
+```
+
+其他订阅了 `selectedChatId` 的组件就会获得新值。通常不需要 Provider。[Zustand 入门文档](https://zustand.docs.pmnd.rs/learn/getting-started/introduction)
+
+**2. TanStack Query：先配置 Provider**
+
+TanStack Query 需要通过 `QueryClientProvider` 提供缓存客户端。在 Next.js 中，可以创建一个客户端 Provider 组件：
+
+```
+'use client';
+
+import { useState } from 'react';
+import type { ReactNode } from 'react';
+import {
+  QueryClient,
+  QueryClientProvider,
+} from '@tanstack/react-query';
+
+interface IQueryProviderProps {
+  children: ReactNode;
+}
+
+export function QueryProvider({ children }: IQueryProviderProps) {
+  const [queryClient] = useState(() => new QueryClient());
+
+  return (
+    <QueryClientProvider client={queryClient}>
+      {children}
+    </QueryClientProvider>
+  );
+}
+```
+
+让需要使用 Query 的页面位于它下面：
+
+```
+<QueryProvider>
+  {children}
+</QueryProvider>
+```
+
+`QueryClient` 管理缓存。这里使用 `useState` 保持同一个 Provider 挂载期间实例稳定。**如果项目已经配置了 Provider，直接复用即可。**[TanStack Query 入门文档](https://tanstack.com/query/latest/docs/framework/react/quick-start)
+
+**3. 使用 `useQuery` 获取数据**
+
+假设领域服务已经提供：
+
+```
+interface IMessage {
+  id: string;
+  content: string;
+}
+
+interface IChatService {
+  getMessages: (chatId: string) => Promise<IMessage[]>;
+  deleteMessage: (messageId: string) => Promise<void>;
+}
+```
+
+Service 的实现内部调用项目封装的 Axios；Query 负责调用 Service 和管理数据状态。
+
+下面通过参数注入 Service，方便说明：
+
+```
+import { useQuery } from '@tanstack/react-query';
+
+export function useMessagesQuery(
+  chatId: string | null,
+  service: IChatService,
+) {
+  return useQuery({
+    queryKey: ['chatMessages', chatId],
+
+    queryFn: () => {
+      if (chatId === null) {
+        throw new Error('Missing chatId');
+      }
+
+      return service.getMessages(chatId);
+    },
+
+    enabled: chatId !== null,
+  });
+}
+```
+
+重点理解三个参数：
+
+|参数|作用|
+|---|---|
+|`queryKey`|标识这份数据；不同会话使用不同缓存|
+|`queryFn`|真正获取数据的异步函数|
+|`enabled`|是否允许自动执行；没有选中会话就先不请求|
+
+返回结果中常用的字段有：
+
+```
+const { data, isLoading, isFetching, isError } =
+  useMessagesQuery(chatId, service);
+```
+
+- `data`：获取到的消息。
+- `isLoading`：首次请求正在进行。
+- `isFetching`：正在请求，也包括后台刷新。
+- `isError`：查询是否出错。
+
+**会话 ID 改变后，Query 会切换到对应会话的数据，并根据缓存情况决定是否请求。**通常不需要再写 `useEffect` 手动调用接口。[useQuery 文档](https://tanstack.com/query/latest/docs/framework/react/reference/useQuery)
+
+**4. 使用 `useMutation` 删除数据**
+读取数据一般用 `useQuery`；创建、修改、删除一般用 `useMutation`。
+```
+import {
+  useMutation,
+  useQueryClient,
+} from '@tanstack/react-query';
+
+export function useDeleteMessageMutation(service: IChatService) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (messageId: string) =>
+      service.deleteMessage(messageId),
+
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: ['chatMessages'],
+      }),
+  });
+}
+```
+使用时：
+```
+const { mutate, isPending } = useDeleteMessageMutation(service);
+
+// 用户点击删除时调用
+mutate(messageId);
+```
+执行过程是：
+1. 调用 `mutate(messageId)`。
+2. `mutationFn` 调用删除接口。
+3. 成功后执行 `onSuccess`。
+4. 将消息查询标记为过期，默认刷新当前活跃的消息查询。
+
+这里按前缀匹配所有 `chatMessages` 查询；实际项目可以进一步缩小到对应会话。[查询失效文档](https://tanstack.com/query/latest/docs/framework/react/guides/query-invalidation)
+
+**5. 在业务 Hook 中组合两者**
+
+按照你项目的约定，让业务 Hook 负责连接 Store、Query 和 Mutation：
+
+```js
+export function useChat(service: IChatService) {
+  const selectedChatId = useChatUiStore(
+    (state) => state.selectedChatId,
+  );
+
+  const selectChat = useChatUiStore(
+    (state) => state.selectChat,
+  );
+
+  const messagesQuery = useMessagesQuery(
+    selectedChatId,
+    service,
+  );
+
+  const deleteMessageMutation =
+    useDeleteMessageMutation(service);
+
+  return {
+    selectedChatId,
+    selectChat,
+    messagesQuery,
+    deleteMessageMutation,
+  };
+}
+```
+
+组件调用这个业务 Hook，然后根据返回值渲染界面、绑定点击事件。
+### Zustand 的核心原理是什么？为什么通常不需要 Provider？
+Zustand 的核心是一个独立于 React 的外部 Store：
+- 通过闭包保存状态。
+- `getState` 读取状态。
+- `setState` 更新状态并通知订阅者。
+- `subscribe` 注册监听并返回取消订阅函数。
+- React 层通过 `useSyncExternalStore` 连接 Store。
+通常不需要 Provider，是因为组件可以直接引用同一个 Store 实例。如果需要按组件树隔离实例、注入初始值或处理 SSR，也可以使用 Context 提供 Store。
+### Zustand 更新状态后，所有组件都会重新渲染吗？
+不会因为一次 Store 更新就必然全部重新渲染。
+组件通过 selector 选择订阅的数据，默认按 `Object.is` 比较选择结果，结果变化才会触发这次订阅对应的更新。
+```
+const count = useCounterStore((state) => state.count);
+```
+这个组件不会因为 Store 中无关的 `name` 变化而被该订阅触发更新。
+如果直接订阅整个 Store：
+```
+const store = useCounterStore();
+```
+订阅范围会变大，更容易发生不必要的渲染。不过，父组件更新等其他因素仍然可能导致组件渲染。
+### 为什么 selector 返回对象时容易出问题？`useShallow` 有什么作用？
+下面的 selector 每次执行都会创建新对象：
+```js
+const result = useCounterStore((state) => ({
+  count: state.count,
+  increment: state.increment,
+}));
+```
+即使字段没有变化，新对象也无法通过 `Object.is` 比较。**Zustand v5 中，这类不稳定的 selector 返回值还可能导致无限更新。**
+可以拆成多个 selector，或者使用：
+```js
+import { useShallow } from 'zustand/react/shallow';
+
+const { count, increment } = useCounterStore(
+  useShallow((state) => ({
+    count: state.count,
+    increment: state.increment,
+  })),
+);
+```
+`useShallow` 在结果浅比较相等时复用之前的引用。它不会递归深比较，也不能修复直接修改嵌套对象的问题。
+### Zustand 的 `set` 是合并还是替换？如何更新嵌套对象？
+对于常见的对象状态，`set` 默认只合并第一层，不会深度合并。
+```js
+set((state) => ({
+  preferences: {
+    ...state.preferences,
+    theme: nextTheme,
+  },
+}));
+```
+嵌套对象需要自己展开，或者使用 Immer 保持不可变更新。
+`set(nextState, true)` 表示整体替换，要提供完整状态，否则可能把 action 等字段一起删掉。
 ## 二、简历第一条：流式对话与状态管理
 
 ### 表格总览
@@ -2514,202 +3004,32 @@ componentId 判断前两条属于同一条消息 → 合成“你好”
 
 回看代码时，建议先读 **发送流程 → Pipeline → 消息归并函数 → 历史分页 Query**。这四处是第一条最核心的实现依据。
 ## 三、简历第二条：Agent 运行过程展示
+### 表格总览
 
-| 简历中的描述                               | 对应代码                                                                                                                                                                                                                                                                                                                                                          | 实际做了什么                                                                      |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| **后端 `run、turn、component` 等事件的前端适配** | [AssistantSseAdapter (line 126)](/Users/aa/Desktop/musa-app/src/libs/chatStream/protocols/assistantSseAdapter.ts:126)                                                                                                                                                                                                                                         | 解析 SSE 数据，识别事件类型，提取 `runId`、`turnId`、`componentId`、`parentId` 等字段，转换成统一业务事件 |
-| ~~**维护执行过程中的状态**~~                   | ~~[DefaultMessageProcessor (line 293)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/index.ts:293)，以及 Run、Turn、各组件 Handler~~                                                                                                                                                                                                              | ~~根据事件更新运行状态、当前 turn，以及思考、工具调用和回复消息的内容与状态~~                                 |
-| **按轮次组织消息**                          | [RunHandler (line 56)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/runHandler.ts:56)、[messageGrouping (line 13)](/Users/aa/Desktop/musa-app/src/views/chatSession/utils/messageGrouping.ts:13)、[useActiveWorkbenchMessages (line 24)](/Users/aa/Desktop/musa-app/src/views/chatSession/hooks/useActiveWorkbenchMessages.ts:24) | 保存 `groupId`，将本地用户消息关联到对应组；按组组织助手消息，并筛选当前或指定轮次的工作台内容                        |
-| **依据父子关系归并工具调用子消息**                  | [ToolCallChildHandler (line 51)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/toolCallChildHandler.ts:51)                                                                                                                                                                                                                       | 根据 `parentId` 找到已存在的父工具消息，把子消息累积到父消息的 `children` 中                          |
-| **将流式事件转换为结构化展示数据**                  | [消息更新逻辑 (line 119)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/messageHandlerUtils.ts:119)、[IRenderMessage (line 297)](/Users/aa/Desktop/musa-app/src/libs/chatStream/types.ts:297)                                                                                                                                           | 将事件整理为带有内容、类型、状态、分组和父子关系的消息对象，供页面渲染                                         |
-| **推理过程、工具调用、执行结果及最终回复的展示**           | 消息渲染组件、工作台概览和工具详情面板                                                                                                                                                                                                                                                                                                                                           | 将不同类型的结构化消息呈现为推理内容、工具卡片、结果详情和正式回复                                           |
-
-[DefaultMessageProcessor (line 293)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/index.ts:293)为什么需要有primaryMap和secondaryMap
-因为事件包含两个不同维度：**“发生了什么”由 `eventName` 表达，“处理什么内容”由 `componentType` 表达**。两张 Map 分别对应这两个维度。
-例如：
-```
-{
-  eventName: 'component.content', // 组件内容正在更新
-  componentType: 'reply',        // 更新的是回复组件
-}
-```
-**`primaryMap` 先按事件类型分流。**
-
-|`eventName`|去向|
-|---|---|
-|`run.start`、`run.end`|`RunHandler`|
-|`turn.start`、`turn.end`|`TurnHandler`|
-|`component.start/content/end`|进入组件类型分发|
-运行开始、运行结束这类事件，只看 `eventName` 就能确定处理者。组件事件还需要知道具体是什么组件，所以进入下一层。
-**`secondaryMap` 再按组件类型选择 handler。**
-
-|`componentType`|去向|
-|---|---|
-|`reply`|`ReplyHandler`|
-|`text`|`TextHandler`|
-|`reasoning`|`ReasoningHandler`|
-|`tool_call`|`ToolCallStreamHandler`|
-这样，同一个组件的整个生命周期都交给同一个 handler：
-```
-component.start   + reply ─┐
-component.content + reply ─┼→ ReplyHandler
-component.end     + reply ─┘
-```
-`ReplyHandler` 内部再根据 `eventName`，分别执行创建、内容更新、结束处理。
-
-
-
-
-**“父子归并”和“按轮次分组”是两种关系。**
-
-```
-同一轮 groupId = g1
-  ├─ 推理消息
-  ├─ 工具调用 componentId = tool1
-  │    └─ 子消息 parentId = tool1
-  └─ 最终回复
-```
-
-`groupId` 回答“属于哪一轮”；`parentId` 回答“属于哪个工具”。当前 `ToolCallChildHandler` 会在父工具消息已经存在时，将子消息挂到它的 `children` 下。
-
-**展示又分为聊天区和工作台。**  
-Pipeline 会把正式回复等内容分到聊天区，把一般的执行过程内容分到工作台。相关入口包括：
-- [ReasoningMessageRenderer](/Users/aa/Desktop/musa-app/src/views/chatSession/components/renderers/ReasoningMessageRenderer.tsx)：推理内容的展开、收起及流式展示。
-- [WorkbenchOverview (line 35)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/WorkbenchOverview.tsx:35)：工具执行概览。
-- [MuseComputerToolCallPanelContent (line 24)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/MuseComputerToolCallPanelContent.tsx:24)：选中工具的详情入口，根据工具类型展示执行内容和结果。
-- [ReplyMessageRenderer (line 14)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/renderers/ReplyMessageRenderer.tsx:14)：正式回复的展示入口。
-
-你可以把第二条压缩成这条链记住：
-
-```
-后端执行事件
-  → Adapter 统一格式
-  → Processor / Handler 生成消息
-  → groupId 组织轮次，parentId 归并工具子消息
-  → 聊天区和工作台展示执行过程
-```
-
-面试时可以这样解释：
-
-> 后端会持续推送运行、执行阶段和内容组件事件。我负责的部分是将这些事件适配成前端统一的消息结构，根据 groupId 组织轮次，根据 parentId 关联工具子消息，再分别展示推理过程、工具执行内容和最终回复。
-
-这句话中的“负责”需要按你的实际参与范围调整。第二条的重点是**执行过程的数据组织与展示**；第三条则重点讲**渲染组件如何分发和扩展**，这样两条就有清楚的分工。
+| 简历中的描述                          | 对应代码                                                                                                                                                                                                                                                                                                                                                                                              | 实际做了什么                                                                                                            |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| 使用 TanStack Query 管理历史消息缓存与重连刷新 | [useSessionMessagesInfiniteQuery (line 162)](/Users/aa/Desktop/musa-app/src/queries/sessionQueries.ts:162)、[useChatSessionView (line 145)](/Users/aa/Desktop/musa-app/src/views/chatSession/hooks/useChatSessionView.ts:145)                                                                                                                                                                      | 分页请求并缓存历史消息；连接恢复后，使当前会话的消息查询失效，触发刷新。                                                                              |
+| 处理历史快照与流式消息的去重合并                | [useHistoryMessageSync (line 41)](/Users/aa/Desktop/musa-app/src/views/chatSession/hooks/useHistoryMessageSync.ts:41)、[mergeHistorySnapshotState (line 44)](/Users/aa/Desktop/musa-app/src/libs/chatStream/pipeline/streamPipelineUtils.ts:44)                                                                                                                                                    | 将历史消息同步至 Pipeline，移除历史已覆盖的本地重复消息，保留尚未被历史覆盖的本地消息，并合并消息顺序及运行状态。                                                     |
+| 基于统一消息模型                        | [IRenderMessage (line 297)](/Users/aa/Desktop/musa-app/src/libs/chatStream/types.ts:297)                                                                                                                                                                                                                                                                                                          | 将历史与流式消息整理为统一展示结构，通过 `componentType`、`content`、`status`、`groupId`、`children` 等字段描述消息。                             |
+| 按对话分组组织消息                       | [chunkMessagesByGroup (line 13)](/Users/aa/Desktop/musa-app/src/views/chatSession/utils/messageGrouping.ts:13)、[buildVirtualRows (line 58)](/Users/aa/Desktop/musa-app/src/views/chatSession/utils/buildVirtualRows.ts:58)                                                                                                                                                                        | 用户消息单独成块；连续且 `groupId` 相同的助手消息合并为一组，再生成虚拟列表使用的行数据。                                                                |
+| 通过 Processor + Handler 分层处理事件   | [路由注册 (line 97)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/index.ts:97)、[Processor 分发入口 (line 293)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/index.ts:293)                                                                                                                                                                                       | 先按 `eventName` 分发运行、轮次及组件事件；组件事件再按 `componentType` 交给对应 Handler，将事件分发与具体处理逻辑分离。                                   |
+| 处理推理、工具调用与回复事件                  | [ReasoningHandler (line 14)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/reasoningHandler.ts:14)、[ToolCallStreamHandler (line 14)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/toolCallStreamHandler.ts:14)、[ReplyHandler (line 32)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/replyHandler.ts:32) | 各 Handler 校验并适配对应消息类型，再调用公共更新函数。例如，回复事件先将 `content_delta` 转为通用的 `delta`，再进行内容合并。                                  |
+| 维护消息增量更新                        | [upsertAssistantMessage (line 119)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/messageHandlerUtils.ts:119)、[mergeComponentPayload (line 89)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/messageHandlerUtils.ts:89)                                                                                                                | 按 `componentId` 查找并更新同一条消息，累积内容片段、合并工具调用信息与执行结果；消息仅首次加入 `messageOrder`，后续片段更新原消息。                                 |
+| 维护执行状态流转                        | [RunHandler (line 56)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/runHandler.ts:56)、[TurnHandler (line 20)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/turnHandler.ts:20)、[组件消息状态更新 (line 148)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/messageHandlerUtils.ts:148)                            | 根据运行开始、结束及错误事件维护 `STREAMING`、`DONE`、`ERROR` 状态；记录和清除当前轮次；组件结束时将对应消息标记完成。                                          |
+| 处理结束兜底                          | [finalizeStreamingMessages (line 26)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/runHandler.ts:26)、[结束事件处理 (line 90)](/Users/aa/Desktop/musa-app/src/libs/chatStream/processors/default/handlers/runHandler.ts:90)                                                                                                                                                | 收到 `run.end` 或 `session.idle` 时，将 `messagesById` 中仍处于 `STREAMING` 的消息标记为 `DONE`，避免缺失 `component.end` 导致页面持续显示生成中。 |
 
 ## 四、简历第三条：消息渲染机制
+现在第三条的内容，可以按句子拆成以下对应关系：
 
-你的第三条主要对应 **`chatSession` 页面中的消息渲染入口、类型分发、独立卡片组件和渲染器注册表**。这部分接收的是已经处理好的 `IRenderMessage`，负责决定它在页面上长什么样。
-
-把简历里的描述逐句对应到代码，是下面这些部分。
-
-**“基于 componentType 和回复内容类型的两级渲染分发”**
-
-第一级在 [MessageRenderRegistry.tsx (line 80)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/MessageRenderRegistry.tsx:80)，根据 `message.componentType` 选择渲染器：
-
-```
-const renderer =
-  messageRenderRegistry[message.componentType] ?? renderUnknownMessage;
-
-return renderer(message);
-```
-
-例如：
-
-|`componentType`|对应组件|
-|---|---|
-|`text`|`TextMessageRenderer`|
-|`reasoning`|`ReasoningMessageRenderer`|
-|`tool_call`|`ToolCallMessageRenderer`|
-|`reply`|`ReplyMessageRenderer`|
-|未注册类型|`UnknownMessageRenderer`|
-
-第二级发生在 `reply` 内部。[ReplyMessageRenderer.tsx (line 14)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/renderers/ReplyMessageRenderer.tsx:14) 根据回复内容类型继续选择：
-
-```
-message.componentType
-  └─ reply → ReplyMessageRenderer
-                ├─ text      → 文本及附件
-                ├─ file      → 文件卡片
-                ├─ image     → 图片卡片
-                ├─ site      → 网站卡片
-                └─ portfolio → Portfolio 展示
-```
-
-这里的“回复内容类型”具体来自 `message.payload.type`，由 [replyPayloadType.ts (line 28)](/Users/aa/Desktop/musa-app/src/views/chatSession/utils/replyPayloadType.ts:28) 识别。
-
-这个工具还处理了一种兼容情况：后端标记为 `file`，但 MIME 类型、文件名或路径表明它是图片时，会将其识别为 `image`。
-
-因此，两级分发可以这样讲：
-
-> 先判断这是一条文本、思考、工具调用还是正式回复；如果是正式回复，再判断回复里装的是文字、文件、图片还是网站。
-
-**“支持文件、图片等卡片展示”**
-
-主要对应以下组件：
-
-|代码位置|具体功能|
-|---|---|
-|[ReplyFileCard.tsx (line 82)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/renderers/ReplyFileCard.tsx:82)|展示文件名、大小、图标，提供预览和分享操作|
-|同一个 `ReplyFileCard` 的 `isImage` 分支|有缩略图时展示图片，点击进入图片预览|
-|[ReplySiteCard.tsx (line 30)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/renderers/ReplySiteCard.tsx:30)|展示网站卡片，支持预览及复制链接|
-|[ReplyTextWithAttachedFiles.tsx (line 29)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/renderers/ReplyTextWithAttachedFiles.tsx:29)|从回复正文中提取附件块，组合展示文本和文件卡片|
-
-另外，`ReplyMessageRenderer` 会根据消息是否 `done` 决定展示状态：文件、图片和网站在尚未完成时显示骨架屏，完成后显示实际卡片。
-
-所以这一句不仅涉及“根据类型选择组件”，也涉及**卡片的内容、交互和生成中的展示状态**。
-
-**“将类型渲染逻辑封装为独立组件”**
-
-对应 `components/renderers/` 下的各个渲染组件。例如：
-
-- [TextMessageRenderer.tsx (line 17)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/renderers/TextMessageRenderer.tsx:17)：Markdown、流式文字展示及正文图片预览。
-- `ReasoningMessageRenderer`：思考内容展示。
-- `ToolCallMessageRenderer`：工具调用展示。
-- `ReplyMessageRenderer`：正式回复的内容分发。
-- `ReplyFileCard`、`ReplySiteCard`：具体卡片展示与交互。
-
-它们通过统一的 props 接收消息，接口位于 [messageRenderer.tsx (line 4)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/renderers/messageRenderer.tsx:4)：
-
-```
-interface IMessageRendererProps {
-  message: IRenderMessage;
-}
-```
-
-外层的 [MessageRendererHost.tsx (line 46)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/MessageRendererHost.tsx:46) 负责头像、布局等共同结构，内部调用类型分发函数展示具体内容。
-
-这样，文件预览逻辑集中在文件卡片里，文字展示逻辑集中在文本组件里，外层页面通过统一入口使用它们。
-
-**“通过新增渲染器与注册映射接入，减少对页面主组件的改动”**
-
-直接对应注册函数：
-
-```
-export function registerMessageRenderer(componentType, renderer) {
-  messageRenderRegistry[componentType] = renderer;
-}
-```
-
-内置注册位于 [MessageRenderRegistry.tsx (line 66)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/MessageRenderRegistry.tsx:66)，例如：
-
-```
-registerMessageRenderer('text', renderTextMessage);
-registerMessageRenderer('reply', renderReplyMessage);
-```
-
-假设上游已经把一种新的 `chart` 消息适配成 `IRenderMessage`，展示层可以：
-
-1. 新增 `ChartMessageRenderer`。
-2. 在注册表中注册 `chart → ChartMessageRenderer`。
-3. 继续通过现有的渲染入口展示。
-
-消息列表和外层布局通常不需要增加专门的 `chart` 判断。
-
-**这里有一个需要准确表达的边界：当前只有第一级使用注册表，第二级回复类型使用的是 `switch`。** 如果新增的是 `reply` 内部的内容类型，还需要调整回复类型识别和 `ReplyMessageRenderer` 的分支，不能仅靠注册完成。
-
-所以第三条面试时可以这样讲：
-
-> 消息展示有两层分发：第一层通过 componentType 注册表选择消息渲染器；正式回复再根据 payload.type 选择文本、文件、图片等组件。共同布局放在渲染入口，各类型的展示和交互放在独立组件。新增顶层消息类型时，可以增加渲染器并注册映射，减少对消息列表和外层页面的修改。
-
+| 第三条中的内容                        | 对应文件                                                                                                                                                                                                                                                                                                                                                                                                                | 具体作用                                               |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| **承接前述统一消息模型**                 | [types.ts (line 297)](/Users/aa/Desktop/musa-app/src/libs/chatStream/types.ts:297)                                                                                                                                                                                                                                                                                                                                  | 定义 `IRenderMessage`，统一正文、类型、载荷和状态等字段。              |
+| **承接消息分组结果**                   | [VirtualRowRenderer.tsx (line 24)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/VirtualRowRenderer.tsx:24)、[AssistantGroupBlock.tsx (line 282)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/AssistantGroupBlock.tsx:282)                                                                                                                                                             | 接收消息行与助手分组，将组内消息逐条交给 `ChatMessage`。                |
+| **基于 `componentType` 实现第一级分发** | [MessageRenderRegistry.tsx (line 80)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/MessageRenderRegistry.tsx:80)                                                                                                                                                                                                                                                                                     | 根据 `message.componentType` 查找对应渲染器，未知类型走兜底。        |
+| **基于回复内容类型实现第二级分发**            | [replyPayloadType.ts (line 28)](/Users/aa/Desktop/musa-app/src/views/chatSession/utils/replyPayloadType.ts:28)、[ReplyMessageRenderer.tsx (line 14)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/renderers/ReplyMessageRenderer.tsx:14)                                                                                                                                                              | 识别回复内容类型，再按 `text/image/file/site/portfolio` 选择组件。 |
+| **支持文本、文件、图片等多类型内容展示**         | [TextMessageRenderer.tsx (line 17)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/renderers/TextMessageRenderer.tsx:17)、[ReplyFileCard.tsx (line 82)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/renderers/ReplyFileCard.tsx:82)、[ReplyTextWithAttachedFiles.tsx (line 29)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/renderers/ReplyTextWithAttachedFiles.tsx:29) | 分别负责文本、文件与图片卡片，以及正文和附件的组合展示。                       |
+| **独立组件封装，通过统一分发入口接入，减少页面改动**   | [messageRenderer.tsx (line 4)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/renderers/messageRenderer.tsx:4)、[MessageRendererHost.tsx (line 21)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/MessageRendererHost.tsx:21)、[MessageRenderRegistry.tsx (line 66)](/Users/aa/Desktop/musa-app/src/views/chatSession/components/MessageRenderRegistry.tsx:66)                             | 统一渲染接口和调用入口，通过注册渲染器、扩展回复分支接入新类型，页面继续传入统一消息对象。      |
+其中，**`MessageRenderRegistry.tsx` 和 `ReplyMessageRenderer.tsx` 是第三条最核心的实现文件**，直接体现“两级渲染分发”。
 ## 五、消息链路介绍
 ### 0. 发送消息之前
 #### **什么是completions请求？**
