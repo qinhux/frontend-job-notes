@@ -26,25 +26,263 @@
 
 ## 重点问题
 
-- [ ] ==[0] [P0] **TypeScript 是什么？它与 JavaScript 有什么关系，解决了什么问题？**==
-  TypeScript 是 JavaScript 的带类型**超集**，增加了**静态类型系统**等能力。  
-  它在**编译阶段**进行类型检查，可以提前发现类型错误。同时改善编辑器提示、代码重构和大型项目的可维护性。  
-  TypeScript 最终会被编译成 JavaScript，类型信息通常会在编译后被移除，因此运行时执行的仍然是 JavaScript。
-
-- [ ] ==[0] [P0] **TypeScript 中的 `any`、`unknown`、`never` 和 `void` 分别表示什么？**==
+### ==[P0] TypeScript 和 JavaScript 有什么区别？TypeScript 解决了什么问题？==
+TypeScript 是 JavaScript 的超集，在 JavaScript 的基础上增加了静态类型系统等能力。
+主要区别有：
+1. 类型系统：JavaScript 是动态类型语言，TypeScript 提供静态类型检查。
+2. 错误检查：JavaScript 中很多类型错误需要在运行时才能发现，而 TypeScript 可以在开发阶段提前发现。
+3. 编译过程：TypeScript 通常需要经过编译转换为 JavaScript，类型信息会被移除。
+4. 开发体验：TypeScript 提供更好的代码提示、类型约束和重构支持，更适合维护大型项目。
+TypeScript 主要解决的问题： 减少类型相关的运行时错误，提高代码可维护性和团队协作效率。
+### ==[P0] TypeScript 中的 `any`、`unknown`、`never` 和 `void` 分别表示什么？==
   `any` 表示任意类型，基本会关闭类型检查；
   `unknown` 表示未知类型，使用前必须先**收窄**。
   `void` 表示函数可以正常结束，但调用者不应使用其返回值；
   `never` 表示**值**不可能出现，或**函数**永远不会正常结束。
   不确定的外部数据应优先使用 `unknown`，避免滥用 `any`。
+### ==🔴[P0] `interface` 和 `type` 有什么区别？==
+TypeScript 中，`interface` 和 `type` 都可以用来**定义类型**，但主要有以下区别：
+1. 定义范围：`interface` 主要用于描述对象结构，也可以描述函数、数组等类型；`type` 更灵活，除了对象，还可以定义联合类型、交叉类型、元组、基本类型别名等。
+2. 扩展方式：`interface` 使用 `extends` 继承，`type` 通常使用 `&` 交叉类型进行组合。
+3. 声明合并：同名 `interface` 可以自动合并声明，而同名 `type` 会报重复定义错误。
+4. 复杂类型处理：`type` 可以直接定义联合类型、条件类型、映射类型等，适合复杂类型组合。
+实际开发中，定义**对象结构、组件 Props** 时，两者通常都可以使用；如果需要**声明合并或接口继承**，可以优先考虑 `interface`；如果需要**联合类型、元组或复杂类型组合**，则使用 `type`。
+### ==[P0] 什么是泛型？泛型有什么作用？==
+ 泛型是一种**类型参数化**机制，允许我们在定义**函数、接口、类型或类**时，先不指定具体类型，而是在**使用时确定**类型。
+泛型主要有三个作用：
+1. 提高代码**复用性**：同一套代码可以适用于不同类型的数据。
+2. 保证**类型安全**：编译时检查类型，避免使用 `any` 导致类型信息丢失。
+3. 保留**类型信息**：让 TypeScript 能够推断参数和返回值之间的**类型关系**，提供更准确的类型提示。
+比如定义一个返回传入参数的函数，可以使用 `<T>` 表示泛型参数，使函数既能接收字符串，也能接收数字，同时保证返回值类型与传入参数类型一致。
+```ts
+function identity<T>(value: T): T {
+  return value;
+}
 
-- [ ] ==🔴[0] [P0] **`interface` 和 `type` 有什么区别？**==
-  两者都能描述对象结构。
-  `interface` 支持声明合并，适合可扩展的对象或公共库接口；
-  `type` 可以表示联合类型、交叉类型、元组、基本类型别名和条件类型，表达能力更广。
+const result1 = identity<string>("hello");
+const result2 = identity<number>(123);
+```
+### ==[P0] 联合类型 `|` 表示什么？==
+联合类型使用 `|` 表示一个**值**可以属于多个类型中的任意一种。
+例如 `string | number`，表示一个值既可以是字符串，也可以是数字。
+使用联合类型时，只能直接访问所有成员类型都支持的属性或方法。如果要使用某个类型特有的方法，需要先通过 `typeof`、`in` 等方式进行类型收窄。
+```ts
+// 例子1
+type ID = string | number;
 
-- [ ] ==[0] [P1] **什么是声明合并？**==
-  同名 `interface` 声明会被 TypeScript 合并为一个接口，所有成员都需要满足。
+let id: ID = 123;
+id = "abc";
+
+// 例子2
+function printValue(value: string | number) {
+  console.log(value.toString()); // 正确
+
+  console.log(value.toUpperCase()); // 报错
+
+  if (typeof value === "string") {
+    console.log(value.toUpperCase()); // 正确
+  }
+}
+```
+### ==[P0] 交叉类型 `&` 表示什么？==
+交叉类型使用 `&` 表示将多个类型**组合成**一个类型，要求一个值同时满足所有成员类型的**约束**。
+它通常用于组合多个对象类型，实现类型复用和扩展。
+需要注意，如果多个类型中存在不兼容的同名属性，可能导致对应属性或整个交叉类型变成 `never`。
+```ts
+// 正常的交叉类型
+type A = {
+  name: string;
+};
+
+type B = {
+  age: number;
+};
+
+type C = A & B;
+
+const user: C = {
+  name: "Tom",
+  age: 18
+};
+
+// 不兼容的同名属性
+type A = {
+  name: string;
+};
+
+type B = {
+  name: number;
+};
+
+type C = A & B;
+```
+### ==[P0]什么是类型守卫、类型收窄？==
+类型收窄（Type Narrowing） 是指 TypeScript 通过代码中的**条件判断和控制流**分析，把一个较宽泛的类型缩小为更具体的类型。
+类型守卫（Type Guard） 是指通过 **`typeof`、`instanceof`、`in`** 等判断方式，帮助 TypeScript 确定变量的具体类型。
+两者的关系是：**类型守卫是实现类型收窄的常见方式。**
+例如一个变量的类型是 `string | number`，通过 `typeof` 判断它是字符串后，TypeScript 就会将它收窄为 `string`，从而允许调用字符串特有的方法。
+### `Partial`、`Pick`、`Omit` 等工具类型
+TypeScript 提供了一些内置工具类型（Utility Types），用于**对已有类型进行转换和复用**，减少重复定义。
+常见的工具类型有：
+- `Partial<T>`：将类型 `T` 中的所有属性变成**可选属性**。
+- `Pick<T, K>`：从类型 `T` 中挑选指定的属性 `K`，组成新类型。
+- `Omit<T, K>`：从类型 `T` 中排除指定的属性 `K`，组成新类型。
+- `Required<T>`：将所有属性变成必填属性。
+- `Readonly<T>`：将所有属性变成只读属性。
+- `Record<K, T>`：创建一个键为 `K`、值为 `T` 的对象类型。
+在实际开发中，工具类型经常用于接口数据定义、表单编辑、组件 Props 和 API 请求参数等场景。
+### `keyof` 和 `typeof` 的作用
+`keyof` 是 TypeScript 的**类型操作符**，用于获取一个**对象类型**的**所有属性名**，并组成联合类型。
+`typeof` 用于**获取一个变量或表达式的类型**。在 TypeScript 类型上下文中，可以根据已有变量推导出类型，避免重复定义。
+两者也可以结合使用，`keyof typeof` 可以获取一个**实际对象的所有属性名**，组成联合类型。
+需要注意，`keyof` 只存在于 TypeScript 类型系统中，而 `typeof` 在 JavaScript 运行时也可以用于判断数据类型。
+ 1. `keyof`：获取**对象类型**的**所有属性名**
+```ts
+interface User {
+  id: number;
+  name: string;
+  age: number;
+}
+
+type UserKeys = keyof User;
+```
+这里 `UserKeys` 相当于：
+```ts
+type UserKeys = "id" | "name" | "age";
+```
+所以：
+```ts
+let key: UserKeys;
+
+key = "id";     // 正确
+key = "name";   // 正确
+key = "age";    // 正确
+key = "email";  // 报错
+```
+注意：`keyof` 获取的是属性名，不是属性值。
+2. `typeof`：获取**变量的类型**
+```ts
+const user = {
+  id: 1,
+  name: "Tom",
+  age: 18
+};
+
+type User = typeof user;
+```
+这里 `User` 相当于：
+```ts
+type User = {
+  id: number;
+  name: string;
+  age: number;
+};
+```
+因此不需要手动重复定义 `User`。
+注意，这里的 `typeof` 是 **TypeScript 类型上下文中的用法**。
+而在 JavaScript 中：
+```js
+console.log(typeof "hello"); // "string"
+console.log(typeof 123);     // "number"
+```
+这是运行时的 `typeof`，用于判断值的类型。
+3. `keyof typeof`：组合使用（重点）
+```ts
+const user = {
+  id: 1,
+  name: "Tom",
+  age: 18
+};
+
+type UserKeys = keyof typeof user;
+```
+可以拆成两步理解：
+第一步：`typeof user` 获取对象类型
+```ts
+type User = typeof user;
+```
+第二步：`keyof` 获取对象类型的属性名
+```ts
+type UserKeys = keyof User;
+```
+最终：
+```ts
+type UserKeys = "id" | "name" | "age";
+```
+因此：
+```ts
+let key: keyof typeof user;
+
+key = "id";     // 正确
+key = "name";   // 正确
+key = "email";  // 报错
+```
+`keyof` 和 `typeof` 的区别
+
+| 对比            | `keyof`      | `typeof`（类型上下文）      |
+| ------------- | ------------ | -------------------- |
+| 作用            | 获取类型的属性名     | 获取变量的类型              |
+| 操作对象          | 类型           | 变量或支持的属性访问表达式        |
+| 返回结果          | 属性名的联合类型     | 对应的类型                |
+| 示例            | `keyof User` | `typeof user`        |
+| 是否只属于 TS 类型系统 | 是            | 否，JS 中也有运行时 `typeof` |
+### `?`、`readonly`、`?.`、`??` 的区别
+`?` 和 `readonly` 用在 TypeScript 的**类型声明**里，约束属性怎么写。`?.` 和 `??` 用在 JavaScript 表达式里，决定运行时怎么取值。
+
+| 写法         | 含义                                                   | 示例                              |
+| ---------- | ---------------------------------------------------- | ------------------------------- |
+| `?`        | 标记属性或参数可以省略                                          | `name?: string` 表示对象可以没有 `name` |
+| `readonly` | 通过这个类型访问时，不能给该**属性**重新赋值                             | `readonly id: number`           |
+| `?.`       | 可选链。左侧为 `null` 或 `undefined` 时，跳过后续访问并得到 `undefined` | `user?.name`                    |
+| `??`       | 空值合并。左侧为 `null` 或 `undefined` 时，使用右侧的值               | `name ?? "匿名"`                  |
+把四个放在同一个例子里看：
+```js
+interface User {
+  readonly id: number;
+  name?: string;
+}
+
+function getDisplayName(user: User | undefined) {
+  return user?.name ?? "匿名";
+}
+
+const user: User = { id: 1 }; // name 可以省略
+user.name = "Tom";            // 可以给 name 赋值
+user.id = 2;                  // TS 报错，id 是只读属性
+```
+### ==[P0] 类型推断和类型断言？==
+**类型推断**是 TypeScript 根据初始值、函数返回值或上下文，自动判断类型。比如 `let count = 1`，即使没写 `: number`，TypeScript 也会推断 `count` 是 `number`。
+**类型断言**是开发者用 **`as`** 告诉 TypeScript，按指定类型来检查某个表达式。断言只影响编译时的类型检查，运行时既不会校验这个值，也不会转换它。如果断言写错了，代码可能通过类型检查，却在运行时出错。
+### 如何给函数定义类型？
+TypeScript 可以直接给函数的参数和返回值加类型标注，也可以用 `type` 或 `interface` 定义一个可复用的函数类型。返回值通常可以自动推断。如果函数表达式已经有明确的目标类型，参数类型也可以从上下文推断。
+1. 直接标注参数和返回值
+```ts
+function add(a: number, b: number): number {
+  return a + b;
+}
+```
+`a: number` 和 `b: number` 声明参数类型，括号后面的 `: number` 声明返回值类型。这个例子即使省略返回值标注，TypeScript 也能根据 `return a + b` 推断出 `number`。
+2. 用 `type` 定义可复用的函数类型
+```ts
+type BinaryOperation = (a: number, b: number) => number;
+
+const add: BinaryOperation = (a, b) => a + b;
+const subtract: BinaryOperation = (a, b) => a - b;
+```
+`BinaryOperation` 描述了一个接收两个 `number` 并返回 `number` 的函数。因为左侧已经标注了 `BinaryOperation`，右侧的 `a` 和 `b` 会自动推断为 `number`。这叫**上下文类型推断**。
+3. 用 `interface` 的调用签名描述函数
+```ts
+interface BinaryOperation {
+  (a: number, b: number): number;
+}
+
+const add: BinaryOperation = (a, b) => a + b;
+```
+这里 `(a: number, b: number): number` 是**调用签名**，表示这个值可以像函数一样调用。单纯描述函数签名时，两种写法都可以。面试里先写出第一种和第二种，追问 `interface` 能不能定义函数类型时，再补充调用签名。
+### React 中如何使用 TypeScript？
+在 React 中，我主要用 TypeScript 给 **组件的 Props、State、事件回调和 Ref** 定义类型。Props 可以用 `type` 或 `interface` 描述。`useState` 通常能根据初始值推断类型，如果初始值是 `null`，但后续会存入对象，就显式传入泛型。内联事件回调的参数通常也能自动推断，抽成独立函数时，可以标注对应的 React 事件类型。
+### [P1] **什么是声明合并？**
+  **同名 `interface` 声明**会被 TypeScript 合并为一个接口，所有成员都需要满足。
   这常用于扩展第三方库或全局类型，但普通业务代码中要避免无意重名。
 ```js
 	interface User {
@@ -60,51 +298,48 @@
 	  age: 18
 	}
 ```
-
-- [ ] ==[0] [P0] **什么是类型推断？**==
-  当没有显式写出类型时，TypeScript 会根据初始值、函数返回值等信息自动推导类型。
-  能准确推断时不必重复写类型注解，避免类型声明和实现不一致。
-
-- [x] ==[0] [P0] **什么是类型断言==？**
-  类型断言是开发者告诉**编译器**“我比你更清楚这个值的类型”，常写成 `value as SomeType`。
-  它只影响类型检查，不会在运行时转换或验证数据。
-
-- [x] ==[0] [P0] **联合类型 `|` 表示什么？**==
-  联合类型表示一个值可能是多个类型之一，例如 `string | number`。
-  使用联合类型的值时，只能直接访问所有成员都**共同拥有的能力**，或者先进行类型收窄。
-
-- [x] ==[0] [P0] **交叉类型 `&` 表示什么？**==
-  交叉类型会组合多个类型的要求，一个值必须同时满足所有成员。
-  它常用于组合对象能力，但不兼容的同名属性可能让结果变成 `never`。
-
-- [ ] ==[0] [P0] **什么是泛型？它解决了什么问题？**==
-  泛型是在**定义函数、接口或类时**暂不确定具体类型，使用时再传入或推断类型。
-  它能在复用代码的同时保留**输入和输出**之间的**类型关系**，比 `any` 更安全。
-
-- [ ] ==[0] [P0] **泛型和联合类型有什么区别？**==
-  联合类型表示值可能属于若干类型，但可能丢失输入与输出之间的一一对应关系；
-  泛型可以捕获调用时的具体类型并把关系传递到返回值或其他成员。
-
-- [ ] ==[0] [P0] **`keyof` 有什么作用？**==
-  `keyof T` 会得到类型 `T` 的所有已知键组成的联合类型。
-  它常用于限制对象属性名，并与泛型组合实现安全的属性读取和更新。
-
-- [ ] ==[0] [P1] **TypeScript 的 `enum` 有什么特点？**==
+### ==[P1] TypeScript 的 `enum` 有什么特点？==
   `enum` 可以组织一组命名常量，并且通常会生成**运行时代码**。
   数字枚举默认从 `0` 递增，字符串枚举需要显式赋值。
-
-- [ ] ==[0] [P0] **`tsconfig.json` 的作用是什么？**==
+### ==[P0] `tsconfig.json` 的作用是什么？==
   它定义 TypeScript 项目的编译选项、包含和排除的文件，并作为编辑器和构建工具识别项目边界的依据。
-
-- [ ] ==[0] [P0] **为什么建议开启 `strict`？**==
+### ==[P0] 为什么建议开启 `strict`？==
   `strict` 会开启一组严格检查，例如严格空值检查、函数参数检查和隐式 `any` 检查。
   它能显著提升类型可靠性。
   新项目建议默认开启，旧项目可以分阶段迁移。
-
-- [ ] ==[0] [P0] **为什么不应通过大量 `as any` 解决类型报错？**==
+### ==[P0] 为什么不应通过大量 `as any` 解决类型报错？==
   `as any` 会切断类型检查链路，让错误延迟到运行时，并降低后续代码的提示质量。
   应先确认报错暴露的是数据建模问题、空值问题，还是第三方声明不准确。
+### `extends` 在 TypeScript 中的作用？
+`extends` 在 TypeScript 中有三种常见用法：**继承、泛型约束、条件类型判断。** 具体含义取决于它写在哪里。
 
+| 写法                      | 作用   | 怎么读                                |
+| ----------------------- | ---- | ---------------------------------- |
+| `interface A extends B` | 扩展接口 | `A` 包含 `B` 的成员，还可以添加自己的成员          |
+| `<T extends U>`         | 约束泛型 | 传给 `T` 的类型必须能赋值给 `U`               |
+| `T extends U ? X : Y`   | 条件类型 | 如果 `T` 能赋值给 `U`，结果类型就是 `X`，否则是 `Y` |
+### `interface` 的继承与声明合并
+继承会定义一个新接口，声明合并会把同名接口的多份声明合成一个接口。
+### `tsconfig.json` 中常见配置
+`tsconfig.json` 是 TypeScript 项目的配置文件。
+面试时可以按四类来讲：**检查哪些文件、类型检查有多严格、怎么解析模块、生成什么代码。**
+
+| 配置                 | 常见值                    | 作用                                                 |
+| ------------------ | ---------------------- | -------------------------------------------------- |
+| `include`          | `["src"]`              | 指定 TypeScript 从哪些目录或文件开始查找项目源码                     |
+| `exclude`          | `["dist"]`             | 从 `include` 的匹配结果中排除文件                             |
+| `strict`           | `true`                 | 开启一组严格类型检查，包括 `noImplicitAny` 和 `strictNullChecks` |
+| `target`           | `"ES2022"`             | 控制 `tsc` 输出的 JavaScript 语法级别，也会影响默认的 `lib`         |
+| `lib`              | `["ES2022", "DOM"]`    | 指定类型检查时可用的内置 API 声明，例如 `Promise` 和 `document`      |
+| `module`           | `"ESNext"`             | 指定模块输出模式，例如保留 ESM 的 `import` / `export`            |
+| `moduleResolution` | `"Bundler"`            | 指定 TypeScript 如何根据 `import` 找到对应的文件或包              |
+| `jsx`              | `"react-jsx"`          | 为 `.tsx` 选择 React 的自动 JSX 转换模式                     |
+| `noEmit`           | `true`                 | 让 `tsc` 执行类型检查而不生成输出文件，常用于由构建工具负责转换的 React 项目      |
+| `paths`            | `{"@/*": ["./src/*"]}` | 让 TypeScript 识别 `@/` 这类别名                          |
+面试里值得讲清楚的三个区别：
+1. **`target` 管语法，`lib` 管 API 的类型声明。** 例如 `target: "ES2017"` 配上 `lib: ["ES2022", "DOM"]`，TypeScript 可以识别 `Array.prototype.at()`，但旧浏览器实际能不能调用它，取决于浏览器是否支持或是否加载了 polyfill。[Docs on every TSConfig option](https://www.typescriptlang.org/tsconfig/?utm_source=chatgpt.com)
+2. **`module` 管输出，`moduleResolution` 管查找。** 看到 `import { foo } from "./utils"` 时，`moduleResolution` 决定怎么找到 `utils`，`module` 决定在 `tsc` 生成代码时如何处理这条导入。[Choosing Compiler Options](https://www.typescriptlang.org/docs/handbook/modules/guides/choosing-compiler-options?utm_source=chatgpt.com)
+3. **`paths` 让 TypeScript 找得到别名。** 如果写了 `import Button from "@/components/Button"`，构建工具或运行环境也需要认识 `@/`，因为 `tsc` 不会根据 `paths` 改写输出里的导入路径。
 ## 1. TypeScript 基础
 
 - [ ] ==[0] [P0] **TypeScript 是什么？它与 JavaScript 有什么关系，解决了什么问题？**==
@@ -180,7 +415,7 @@
   描述普通键值对象时通常使用明确接口或 `Record<string, unknown>`。
 
 - [ ] ==[0] [P1] **包装类型 `String` 和基本类型 `string` 有什么区别？**==
-  `string` 是字符串基本类型，`String` 是包装对象类型。业务类型声明应使用小写的 `string`、`number`、`boolean`，避免使用包装类型。
+  `string` 是字符串基本类型，`String` 是**包装**对象类型。业务类型声明应使用小写的 `string`、`number`、`boolean`，避免使用包装类型。
 
 重点结论：
 
@@ -229,7 +464,6 @@ type Handler = (value: string) => void
 
 - `interface` 更擅长描述可扩展对象，`type` 更擅长类型组合与运算。
 - `readonly` 是浅层编译时约束，不会调用 `Object.freeze`。
-- 不必争论唯一写法，应根据扩展需求和团队规范选择。
 
 ## 5. 联合类型与交叉类型
 
